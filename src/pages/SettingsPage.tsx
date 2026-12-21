@@ -2,7 +2,6 @@ import { ArrowLeft, Download, LogOut, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import {
-  deleteAiSettings,
   loadAiSettingsStatus,
   saveAiSettings,
   type AiProvider,
@@ -93,21 +92,6 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       showToast('Ключ ИИ сохранён', 'ok');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Не удалось сохранить ключ ИИ', 'error');
-    } finally {
-      setAiSaving(false);
-    }
-  };
-
-  const removeAiKey = async () => {
-    if (!window.confirm('Удалить сохранённый ключ ИИ?')) return;
-    setAiSaving(true);
-    try {
-      await deleteAiSettings();
-      setAiApiKey('');
-      await loadAi();
-      showToast('Ключ ИИ удалён', 'ok');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Не удалось удалить ключ ИИ', 'error');
     } finally {
       setAiSaving(false);
     }
@@ -335,16 +319,6 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         >
           {aiSaving ? 'Сохраняю...' : 'Сохранить ключ ИИ'}
         </button>
-        {aiStatus?.has_key && (
-          <button
-            type="button"
-            className="btn-secondary w-full text-danger border-danger/40"
-            disabled={aiSaving}
-            onClick={() => void removeAiKey()}
-          >
-            Удалить ключ ИИ
-          </button>
-        )}
       </section>
 
       {/* Справочник упражнений */}

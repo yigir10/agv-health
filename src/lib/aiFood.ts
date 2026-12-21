@@ -68,11 +68,6 @@ export async function saveAiSettings(params: { provider: AiProvider; apiKey: str
   if (error) throw new Error(error.message || 'Не удалось сохранить ключ ИИ.');
 }
 
-export async function deleteAiSettings(): Promise<void> {
-  const { error } = await supabase.rpc('delete_ai_settings');
-  if (error) throw new Error(error.message || 'Не удалось удалить ключ ИИ.');
-}
-
 export async function parseFoodWithAI(params: ParseFoodParams): Promise<AiFoodParsedItem[]> {
   const { data, error } = await supabase.functions.invoke<{
     items?: AiFoodParsedItem[];

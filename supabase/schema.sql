@@ -314,7 +314,7 @@ create table if not exists public.ai_settings (
   updated_at timestamptz not null default now()
 );
 
--- API-ключи пользователя: хранятся отдельно по сервисам и никогда не изменяются.
+-- API-ключи пользователя: хранятся по сервисам; ключ можно заменить новым.
 create table if not exists public.ai_keys (
   user_id uuid not null references auth.users(id) on delete cascade,
   provider text not null check (provider in ('gemini', 'openai', 'anthropic')),
@@ -395,7 +395,7 @@ create or replace function public.save_ai_key(
   p_provider text,
   p_api_key text
 )
-returns boolean
+returns void
 language plpgsql
 security definer
 set search_path = public
@@ -404,7 +404,6 @@ declare
   v_user uuid := auth.uid();
   v_provider text := lower(trim(coalesce(p_provider, 'gemini')));
   v_key text := trim(coalesce(p_api_key, ''));
-  v_rows integer := 0;
 begin
   if v_user is null then
     raise exception 'Требуется авторизация.' using errcode = '28000';
@@ -418,10 +417,8 @@ begin
 
   insert into public.ai_keys (user_id, provider, api_key)
   values (v_user, v_provider, v_key)
-  on conflict (user_id, provider) do nothing;
-
-  get diagnostics v_rows = row_count;
-  return v_rows > 0;
+  on conflict (user_id, provider) do update
+    set api_key = excluded.api_key;
 end;
 $$;
 

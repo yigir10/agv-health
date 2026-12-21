@@ -95,16 +95,27 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       showToast('Вставь API-ключ ИИ', 'info');
       return;
     }
+    if (key.length > 0 && key.length < 8) {
+      showToast('API-ключ слишком короткий', 'info');
+      return;
+    }
 
     setAiSaving(true);
     try {
       await saveAiSettings({ provider: aiProvider, model: aiModel.trim() || AI_DEFAULT_MODELS[aiProvider] });
-      if (!providerHasKey && key) {
+      if (key) {
         await saveAiKey({ provider: aiProvider, apiKey: key });
         setAiApiKey('');
       }
       await loadAi();
-      showToast(providerHasKey ? 'Настройки ИИ сохранены' : 'Настройки и ключ ИИ сохранены', 'ok');
+      showToast(
+        key
+          ? providerHasKey
+            ? 'Ключ ИИ заменён'
+            : 'Настройки и ключ ИИ сохранены'
+          : 'Настройки ИИ сохранены',
+        'ok',
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Не удалось сохранить настройки ИИ', 'error');
     } finally {
@@ -332,31 +343,34 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           Если оставить пустым, будет использоваться модель по умолчанию: {AI_DEFAULT_MODELS[aiProvider]}.
         </p>
 
-        {aiStatus?.saved_providers?.includes(aiProvider) ? (
-          <p className="text-[11px] text-muted">
-            Ключ для сервиса «{AI_PROVIDER_LABELS[aiProvider]}» уже сохранён и не меняется.
+        {aiStatus?.saved_providers?.includes(aiProvider) && (
+          <p className="text-[11px] text-ok">
+            Ключ для сервиса «{AI_PROVIDER_LABELS[aiProvider]}» сохранён. Чтобы заменить — вставь новый ниже.
           </p>
-        ) : (
-          <>
-            <label className="block text-xs text-muted">
-              API-ключ для сервиса «{AI_PROVIDER_LABELS[aiProvider]}»
-              <input
-                className="field mt-1"
-                type="password"
-                autoComplete="off"
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-                placeholder="Вставь ключ"
-                value={aiApiKey}
-                onChange={(e) => setAiApiKey(e.target.value)}
-              />
-            </label>
-            <p className="text-[11px] text-muted">
-              Ключ сохраняется один раз в твоей базе Supabase, после сохранения не показывается и не меняется. Для каждого сервиса можно сохранить свой ключ.
-            </p>
-          </>
         )}
+        <label className="block text-xs text-muted">
+          {aiStatus?.saved_providers?.includes(aiProvider)
+            ? 'Новый API-ключ (необязательно)'
+            : `API-ключ для сервиса «${AI_PROVIDER_LABELS[aiProvider]}»`}
+          <input
+            className="field mt-1"
+            type="password"
+            autoComplete="off"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder={
+              aiStatus?.saved_providers?.includes(aiProvider)
+                ? 'Оставь пустым, если не меняешь'
+                : 'Вставь ключ'
+            }
+            value={aiApiKey}
+            onChange={(e) => setAiApiKey(e.target.value)}
+          />
+        </label>
+        <p className="text-[11px] text-muted">
+          Ключ хранится в твоей базе Supabase и после сохранения не показывается. Для каждого сервиса хранится свой ключ; новый ключ заменяет старый.
+        </p>
 
         <button
           type="button"

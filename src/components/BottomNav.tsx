@@ -15,7 +15,7 @@ const ITEMS: Array<{ id: AppTab; label: string; icon: typeof Home }> = [
 
 export function BottomNav({ activeTab, onChange }: BottomNavProps) {
   return (
-    <nav className="fixed bottom-0 inset-x-0 z-40 bg-bg/95 backdrop-blur-md border-t border-border pb-safe">
+    <nav className="fixed bottom-0 inset-x-0 z-40 bg-bg/95 backdrop-blur-md border-t border-border">
       <div className="max-w-lg mx-auto grid grid-cols-4 h-16">
         {ITEMS.map((item) => {
           const Icon = item.icon;

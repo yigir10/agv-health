@@ -355,6 +355,7 @@ revoke all on table public.ai_keys from public, anon, authenticated, service_rol
 grant select on table public.ai_keys to service_role;
 
 drop function if exists public.save_ai_settings(text, text);
+drop function if exists public.save_ai_key(text, text);
 drop function if exists public.get_ai_settings_status();
 drop function if exists public.delete_ai_settings();
 

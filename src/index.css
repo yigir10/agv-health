@@ -50,7 +50,7 @@ body::before {
   top: 0;
   left: 0;
   right: 0;
-  height: calc(env(safe-area-inset-top, 0px) + 1px);
+  height: calc(env(safe-area-inset-top, 0px) + 1.5rem);
   background: var(--bg);
   z-index: 9999;
   pointer-events: none;
@@ -78,7 +78,7 @@ select {
 }
 
 .pt-safe {
-  padding-top: max(1rem, env(safe-area-inset-top, 0px));
+  padding-top: calc(env(safe-area-inset-top, 0px) + 1.5rem);
 }
 
 .pb-safe {

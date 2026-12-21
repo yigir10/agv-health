@@ -135,6 +135,115 @@ function sanitizeItems(raw: unknown): ParsedItem[] {
     .filter((x): x is ParsedItem => x !== null);
 }
 
+function escapeControlCharsInStrings(text: string): string {
+  let out = '';
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inStr) {
+      if (esc) {
+        out += ch;
+        esc = false;
+        continue;
+      }
+      if (ch === '\\') {
+        out += ch;
+        esc = true;
+        continue;
+      }
+      if (ch === '"') {
+        inStr = false;
+        out += ch;
+        continue;
+      }
+      if (ch === '\n') {
+        out += '\\n';
+        continue;
+      }
+      if (ch === '\r') {
+        out += '\\r';
+        continue;
+      }
+      if (ch === '\t') {
+        out += '\\t';
+        continue;
+      }
+      const code = ch.charCodeAt(0);
+      if (code < 0x20) {
+        out += `\\u${code.toString(16).padStart(4, '0')}`;
+        continue;
+      }
+      out += ch;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    out += ch;
+  }
+  return out;
+}
+
+function stripTrailingCommas(text: string): string {
+  let out = '';
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inStr) {
+      out += ch;
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < text.length && /\s/.test(text[j])) j += 1;
+      if (text[j] === '}' || text[j] === ']') continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function parseAiJson(rawText: string): unknown {
+  const base = extractJsonText(rawText);
+  const cleaned = stripTrailingCommas(escapeControlCharsInStrings(base));
+  const candidates = base === cleaned ? [base] : [base, cleaned];
+  let lastErr: unknown = null;
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(candidate);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  console.error('ai-food-parse: invalid JSON from model:', base.slice(0, 1500));
+  throw lastErr instanceof Error ? lastErr : new Error('invalid JSON');
+}
+
+async function requestAiText(
+  provider: string,
+  apiKey: string,
+  model: string,
+  prompt: string,
+  imageBase64?: string,
+  mimeType?: string,
+): Promise<string> {
+  if (provider === 'openai') {
+    return callOpenAI(apiKey, model || 'gpt-6-luna', prompt, imageBase64, mimeType);
+  }
+  if (provider === 'anthropic') {
+    return callAnthropic(apiKey, model || 'claude-haiku-5-5', prompt, imageBase64, mimeType);
+  }
+  return callGemini(apiKey, model || 'gemini-3.5-flash-lite', prompt, imageBase64, mimeType);
+}
+
 async function callGemini(
   apiKey: string,
   model: string,
@@ -330,34 +439,41 @@ Deno.serve(async (req) => {
     const mode: 'meal' | 'label' = body.mode === 'label' ? 'label' : 'meal';
     const prompt = buildPrompt(mode, body.text?.trim());
 
-    let rawText = '';
-    if (provider === 'openai') {
-      rawText = await callOpenAI(
-        apiKey,
-        customModel || 'gpt-6-luna',
-        prompt,
-        body.imageBase64,
-        body.mimeType || 'image/jpeg',
-      );
-    } else if (provider === 'anthropic') {
-      rawText = await callAnthropic(
-        apiKey,
-        customModel || 'claude-haiku-5-5',
-        prompt,
-        body.imageBase64,
-        body.mimeType || 'image/jpeg',
-      );
-    } else {
-      rawText = await callGemini(
-        apiKey,
-        customModel || 'gemini-3.5-flash-lite',
-        prompt,
-        body.imageBase64,
-        body.mimeType || 'image/jpeg',
-      );
-    }
+    let rawText = await requestAiText(
+      provider,
+      apiKey,
+      customModel,
+      prompt,
+      body.imageBase64,
+      body.mimeType || 'image/jpeg',
+    );
 
-    const parsedJson = JSON.parse(extractJsonText(rawText));
+    let parsedJson: unknown;
+    try {
+      parsedJson = parseAiJson(rawText);
+    } catch (parseErr) {
+      console.error('ai-food-parse: retrying after invalid JSON:', parseErr);
+      rawText = await requestAiText(
+        provider,
+        apiKey,
+        customModel,
+        `${prompt}\nВАЖНО: верни ТОЛЬКО валидный JSON строго по формату выше, без markdown, комментариев и лишнего текста.`,
+        body.imageBase64,
+        body.mimeType || 'image/jpeg',
+      );
+      try {
+        parsedJson = parseAiJson(rawText);
+      } catch (retryErr) {
+        console.error('ai-food-parse: still invalid JSON after retry:', retryErr);
+        return new Response(
+          JSON.stringify({ error: 'ИИ вернул ответ в неверном формате. Попробуй ещё раз или опиши блюдо проще.' }),
+          {
+            status: 422,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          },
+        );
+      }
+    }
     const items = sanitizeItems(parsedJson);
     if (items.length === 0) {
       return new Response(

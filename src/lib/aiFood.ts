@@ -84,7 +84,18 @@ export async function parseFoodWithAI(params: ParseFoodParams): Promise<AiFoodPa
   }>('ai-food-parse', { body: params });
 
   if (error) {
-    throw new Error(error.message || 'Ошибка при обращении к ИИ-сервису.');
+    let message = error.message || 'Ошибка при обращении к ИИ-сервису.';
+    try {
+      const ctx = (error as unknown as { context?: Response }).context;
+      if (ctx && typeof ctx.json === 'function') {
+        const body = (await ctx.json()) as { error?: string; message?: string };
+        if (body?.error) message = body.error;
+        else if (body?.message) message = body.message;
+      }
+    } catch {
+      // оставляем исходный текст ошибки
+    }
+    throw new Error(message);
   }
   if (data?.error) {
     throw new Error(data.error);

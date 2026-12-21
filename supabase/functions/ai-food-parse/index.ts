@@ -375,6 +375,7 @@ Deno.serve(async (req) => {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Внутренняя ошибка ИИ-сервиса';
+    console.error('ai-food-parse error:', message, err);
     return new Response(JSON.stringify({ error: message }), {
       status: 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },

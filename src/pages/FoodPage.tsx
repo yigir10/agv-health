@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, Copy, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { FoodAddSheet } from '../components/FoodAddSheet';
+import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
 import {
   addDaysISO,
@@ -133,6 +134,8 @@ export function FoodPage() {
           <ChevronRight className="w-5 h-5" />
         </button>
       </header>
+
+      <SyncBanner />
 
       <div className="card space-y-3 tabular-nums">
         <div className="flex items-end justify-between">

@@ -1,5 +1,6 @@
 import { CalendarDays, Play, Plus, Repeat, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
 import { formatShortDate, getWeekdayISO, todayISO, WEEKDAY_LABELS, WEEKDAY_SHORT } from '../lib/dates';
 import { safeUUID } from '../lib/numbers';
@@ -257,6 +258,8 @@ export function GymPage() {
           <Plus className="w-4 h-4" /> Шаблон
         </button>
       </header>
+
+      <SyncBanner />
 
       {todayTemplate && (
         <div className="card flex items-center justify-between gap-3">

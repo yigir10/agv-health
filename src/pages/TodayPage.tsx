@@ -1,18 +1,19 @@
-import { Check, Dumbbell, Scale, WifiOff } from 'lucide-react';
+import { Check, Dumbbell, Scale } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
-import { formatRuDate, getWeekdayISO, todayISO, WEEKDAY_LABELS } from '../lib/dates';
+import { addDaysISO, computeWeightTrend, formatRuDate, getWeekdayISO, todayISO, WEEKDAY_LABELS } from '../lib/dates';
 import { fmtNum, parseNum, round1 } from '../lib/numbers';
 import { enqueueWeight } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
-import type { AppTab, FoodLog } from '../types/database';
+import type { AppTab, FoodLog, WeightLog } from '../types/database';
 
 interface TodayPageProps {
   onNavigate: (tab: AppTab) => void;
 }
 
 export function TodayPage({ onNavigate }: TodayPageProps) {
-  const { user, profile, isOnline, pendingSync, showToast, refreshProfile } = useApp();
+  const { user, profile, showToast, refreshProfile } = useApp();
   const today = todayISO();
 
   const [todayWeight, setTodayWeight] = useState<number | null>(null);
@@ -22,13 +23,14 @@ export function TodayPage({ onNavigate }: TodayPageProps) {
   const [foodTotals, setFoodTotals] = useState({ kcal: 0, protein: 0, fat: 0, carbs: 0 });
   const [workoutDoneToday, setWorkoutDoneToday] = useState(false);
   const [plannedName, setPlannedName] = useState<string | null>(null);
+  const [weekDelta, setWeekDelta] = useState<number | null>(null);
 
   const loadData = useCallback(async () => {
     if (!user) return;
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
 
-    const [weightRes, foodRes, workoutRes] = await Promise.all([
+    const [weightRes, foodRes, workoutRes, weightHistRes] = await Promise.all([
       supabase
         .from('weight_logs')
         .select('weight_kg')
@@ -46,6 +48,12 @@ export function TodayPage({ onNavigate }: TodayPageProps) {
         .eq('user_id', user.id)
         .gte('finished_at', startOfDay.toISOString())
         .limit(1),
+      supabase
+        .from('weight_logs')
+        .select('log_date, weight_kg')
+        .eq('user_id', user.id)
+        .order('log_date', { ascending: false })
+        .limit(30),
     ]);
 
     if (weightRes.data) {
@@ -66,6 +74,16 @@ export function TodayPage({ onNavigate }: TodayPageProps) {
     );
     setFoodTotals(sums);
     setWorkoutDoneToday((workoutRes.data?.length ?? 0) > 0);
+
+    const trend = computeWeightTrend((weightHistRes.data ?? []) as WeightLog[]);
+    if (trend.length >= 2) {
+      const last = trend[trend.length - 1];
+      const cutoff = addDaysISO(last.log_date, -7);
+      const older = [...trend].reverse().find((p) => p.log_date <= cutoff) ?? trend[0];
+      setWeekDelta(Math.round((last.trend - older.trend) * 10) / 10);
+    } else {
+      setWeekDelta(null);
+    }
 
     const { data: plan } = await supabase
       .from('workout_schedule')
@@ -136,16 +154,7 @@ export function TodayPage({ onNavigate }: TodayPageProps) {
         <h1 className="text-2xl font-bold">{formatRuDate(today)}</h1>
       </header>
 
-      {(!isOnline || pendingSync > 0) && (
-        <div className="bg-surface-2 border border-border rounded-xl px-3.5 py-2.5 flex items-center gap-2 text-xs text-muted">
-          <WifiOff className="w-4 h-4 shrink-0" />
-          <span>
-            {!isOnline
-              ? 'Оффлайн-режим — записи отправятся при появлении сети.'
-              : `Ждут синхронизации: ${pendingSync}`}
-          </span>
-        </div>
-      )}
+      <SyncBanner />
 
       {/* Питание */}
       <button
@@ -208,6 +217,18 @@ export function TodayPage({ onNavigate }: TodayPageProps) {
             <span className="text-lg font-bold tabular-nums">{fmtNum(todayWeight)} кг</span>
           )}
         </div>
+        {weekDelta !== null && (
+          <p className="text-xs text-muted">
+            Тренд за неделю:{' '}
+            <span
+              className={`font-medium tabular-nums ${
+                weekDelta < -0.05 ? 'text-ok' : weekDelta > 0.05 ? 'text-danger' : 'text-muted'
+              }`}
+            >
+              {weekDelta < -0.05 ? '↓' : weekDelta > 0.05 ? '↑' : '→'} {fmtNum(Math.abs(weekDelta))} кг
+            </span>
+          </p>
+        )}
         <div className="flex gap-2">
           <input
             className="field tabular-nums"

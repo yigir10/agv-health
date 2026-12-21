@@ -1,25 +1,29 @@
 import { Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Bar,
+  BarChart,
   CartesianGrid,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
+import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
 import { addDaysISO, computeWeightTrend, formatShortDate, todayISO } from '../lib/dates';
 import { fmtNum } from '../lib/numbers';
 import { supabase } from '../lib/supabase';
-import type { Exercise, WeightLog, WorkoutSet } from '../types/database';
+import type { Exercise, FoodLog, WeightLog, Workout, WorkoutSet } from '../types/database';
 
-type ProgressMode = 'weight' | 'exercises';
+type ProgressMode = 'weight' | 'exercises' | 'nutrition';
 type RangeDays = 30 | 90 | 365 | 0;
 
 export function ProgressPage() {
-  const { user, refreshProfile } = useApp();
+  const { user, profile, refreshProfile } = useApp();
   const [mode, setMode] = useState<ProgressMode>('weight');
   const [rangeDays, setRangeDays] = useState<RangeDays>(30);
 
@@ -27,10 +31,12 @@ export function ProgressPage() {
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [sets, setSets] = useState<WorkoutSet[]>([]);
   const [selectedExId, setSelectedExId] = useState<string>('');
+  const [foodLogs, setFoodLogs] = useState<FoodLog[]>([]);
+  const [workouts, setWorkouts] = useState<Workout[]>([]);
 
   const loadData = useCallback(async () => {
     if (!user) return;
-    const [wRes, exRes, sRes] = await Promise.all([
+    const [wRes, exRes, sRes, foodRes, workoutRes] = await Promise.all([
       supabase.from('weight_logs').select('*').eq('user_id', user.id).order('log_date'),
       supabase.from('exercises').select('*').eq('user_id', user.id).order('name'),
       supabase
@@ -39,6 +45,18 @@ export function ProgressPage() {
         .eq('user_id', user.id)
         .eq('completed', true)
         .order('created_at'),
+      supabase
+        .from('food_logs')
+        .select('*')
+        .eq('user_id', user.id)
+        .gte('log_date', addDaysISO(todayISO(), -29))
+        .order('log_date'),
+      supabase
+        .from('workouts')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('finished_at', { ascending: false })
+        .limit(60),
     ]);
 
     if (wRes.data) setWeights(wRes.data as WeightLog[]);
@@ -51,6 +69,8 @@ export function ProgressPage() {
         setSelectedExId(usedIds[0]);
       }
     }
+    if (foodRes.data) setFoodLogs(foodRes.data as FoodLog[]);
+    if (workoutRes.data) setWorkouts(workoutRes.data as Workout[]);
   }, [user, selectedExId]);
 
   useEffect(() => {
@@ -109,11 +129,74 @@ export function ProgressPage() {
     return { points, pr: best };
   }, [sets, selectedExId]);
 
+  const kcalGoal = profile?.kcal_goal ?? 2200;
+
+  const nutritionDays = useMemo(() => {
+    const byDay = new Map<string, { kcal: number; protein: number; fat: number; carbs: number }>();
+    for (const r of foodLogs) {
+      const cur = byDay.get(r.log_date) ?? { kcal: 0, protein: 0, fat: 0, carbs: 0 };
+      cur.kcal += Number(r.kcal);
+      cur.protein += Number(r.protein);
+      cur.fat += Number(r.fat);
+      cur.carbs += Number(r.carbs);
+      byDay.set(r.log_date, cur);
+    }
+    const days: Array<{ day: string; label: string; kcal: number; protein: number; fat: number; carbs: number; hasLogs: boolean }> = [];
+    for (let i = 13; i >= 0; i -= 1) {
+      const day = addDaysISO(todayISO(), -i);
+      const v = byDay.get(day);
+      days.push({
+        day,
+        label: formatShortDate(day),
+        kcal: Math.round(v?.kcal ?? 0),
+        protein: Math.round(v?.protein ?? 0),
+        fat: Math.round(v?.fat ?? 0),
+        carbs: Math.round(v?.carbs ?? 0),
+        hasLogs: Boolean(v),
+      });
+    }
+    return days;
+  }, [foodLogs]);
+
+  const nutritionSummary = useMemo(() => {
+    const last7 = nutritionDays.slice(-7);
+    const logged = last7.filter((d) => d.hasLogs);
+    if (logged.length === 0) {
+      return { daysLogged: 0, avgKcal: null as number | null, avgProtein: null as number | null, daysOnTarget: 0 };
+    }
+    const avgKcal = Math.round(logged.reduce((s, d) => s + d.kcal, 0) / logged.length);
+    const avgProtein = Math.round(logged.reduce((s, d) => s + d.protein, 0) / logged.length);
+    const daysOnTarget = logged.filter(
+      (d) => d.kcal >= kcalGoal * 0.85 && d.kcal <= kcalGoal * 1.1,
+    ).length;
+    return { daysLogged: logged.length, avgKcal, avgProtein, daysOnTarget };
+  }, [nutritionDays, kcalGoal]);
+
+  const trainingSummary = useMemo(() => {
+    const now = new Date();
+    const weekAgo = new Date(now.getTime() - 7 * 86_400_000).toISOString();
+    const workoutsLast7 = workouts.filter((w) => w.finished_at >= weekAgo).length;
+    const volumeLast7 = sets
+      .filter((s) => s.created_at >= weekAgo)
+      .reduce((sum, s) => sum + Number(s.weight) * Number(s.reps), 0);
+    const daysSet = new Set(workouts.map((w) => w.finished_at.slice(0, 10)));
+    let streak = 0;
+    let cursor = todayISO();
+    if (!daysSet.has(cursor)) cursor = addDaysISO(cursor, -1);
+    while (daysSet.has(cursor)) {
+      streak += 1;
+      cursor = addDaysISO(cursor, -1);
+    }
+    return { workoutsLast7, volumeLast7: Math.round(volumeLast7), streak };
+  }, [workouts, sets]);
+
   return (
     <div className="max-w-lg mx-auto px-4 pt-4 pb-nav-safe pt-safe space-y-4">
       <h1 className="text-2xl font-bold">Прогресс</h1>
 
-      <div className="grid grid-cols-2 gap-1.5 bg-surface p-1 rounded-xl border border-border">
+      <SyncBanner />
+
+      <div className="grid grid-cols-3 gap-1.5 bg-surface p-1 rounded-xl border border-border">
         <button
           type="button"
           onClick={() => setMode('weight')}
@@ -131,6 +214,15 @@ export function ProgressPage() {
           }`}
         >
           Упражнения
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode('nutrition')}
+          className={`min-h-[42px] rounded-lg text-sm font-medium ${
+            mode === 'nutrition' ? 'bg-accent text-accent-fg' : 'text-muted'
+          }`}
+        >
+          Питание
         </button>
       </div>
 
@@ -168,9 +260,18 @@ export function ProgressPage() {
             <div className="card">
               <div className="text-xs text-muted">Динамика тренда</div>
               <div className="text-2xl font-bold mt-1">
-                {trendDelta !== null
-                  ? `${trendDelta > 0 ? '+' : ''}${fmtNum(trendDelta)} кг`
-                  : '—'}
+                {trendDelta !== null ? (
+                  <span
+                    className={
+                      trendDelta < -0.05 ? 'text-ok' : trendDelta > 0.05 ? 'text-danger' : ''
+                    }
+                  >
+                    {trendDelta < -0.05 ? '↓' : trendDelta > 0.05 ? '↑' : '→'}{' '}
+                    {fmtNum(Math.abs(trendDelta))} кг
+                  </span>
+                ) : (
+                  '—'
+                )}
               </div>
             </div>
           </div>
@@ -240,8 +341,25 @@ export function ProgressPage() {
             </div>
           )}
         </div>
-      ) : (
+      ) : mode === 'exercises' ? (
         <div className="space-y-4">
+          <div className="grid grid-cols-3 gap-2 tabular-nums">
+            <div className="card p-3">
+              <div className="text-[11px] text-muted">За 7 дней</div>
+              <div className="text-xl font-bold mt-1">{trainingSummary.workoutsLast7}</div>
+              <div className="text-[11px] text-muted">тренировок</div>
+            </div>
+            <div className="card p-3">
+              <div className="text-[11px] text-muted">Объём 7д</div>
+              <div className="text-xl font-bold mt-1">{fmtNum(trainingSummary.volumeLast7)}</div>
+              <div className="text-[11px] text-muted">кг поднято</div>
+            </div>
+            <div className="card p-3">
+              <div className="text-[11px] text-muted">Серия</div>
+              <div className="text-xl font-bold mt-1">{trainingSummary.streak}</div>
+              <div className="text-[11px] text-muted">дней подряд</div>
+            </div>
+          </div>
           {usedExercises.length === 0 ? (
             <div className="card text-sm text-muted text-center py-8">
               Выполни первую тренировку в разделе «Зал», чтобы здесь появился график рабочих весов.
@@ -298,6 +416,67 @@ export function ProgressPage() {
                   </LineChart>
                 </ResponsiveContainer>
               </div>
+            </>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {foodLogs.length === 0 ? (
+            <div className="card text-sm text-muted text-center py-8">
+              Записывай еду на экране «Еда» — здесь появится график калорий за 14 дней и средние за неделю.
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-3 gap-2 tabular-nums">
+                <div className="card p-3">
+                  <div className="text-[11px] text-muted">Среднее за 7д</div>
+                  <div className="text-xl font-bold mt-1">
+                    {nutritionSummary.avgKcal !== null ? nutritionSummary.avgKcal : '—'}
+                  </div>
+                  <div className="text-[11px] text-muted">ккал</div>
+                </div>
+                <div className="card p-3">
+                  <div className="text-[11px] text-muted">Белки за 7д</div>
+                  <div className="text-xl font-bold mt-1">
+                    {nutritionSummary.avgProtein !== null ? `${nutritionSummary.avgProtein} г` : '—'}
+                  </div>
+                  <div className="text-[11px] text-muted">в среднем</div>
+                </div>
+                <div className="card p-3">
+                  <div className="text-[11px] text-muted">В цели</div>
+                  <div className="text-xl font-bold mt-1">
+                    {nutritionSummary.daysOnTarget}/{nutritionSummary.daysLogged}
+                  </div>
+                  <div className="text-[11px] text-muted">дней</div>
+                </div>
+              </div>
+
+              <div className="card h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={nutritionDays}
+                    margin={{ top: 8, right: 8, bottom: 0, left: -18 }}
+                  >
+                    <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
+                    <XAxis dataKey="label" stroke="var(--muted)" fontSize={11} />
+                    <YAxis stroke="var(--muted)" fontSize={11} />
+                    <ReferenceLine y={kcalGoal} stroke="var(--accent)" strokeDasharray="4 4" />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: 'var(--surface-2)',
+                        border: '1px solid var(--border)',
+                        borderRadius: 12,
+                        color: 'var(--text)',
+                        fontSize: 12,
+                      }}
+                    />
+                    <Bar dataKey="kcal" name="Калории" fill="var(--accent)" radius={[6, 6, 0, 0]} maxBarSize={18} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+              <p className="text-[11px] text-muted">
+                Калории за последние 14 дней. Пунктир на графике — цель {kcalGoal} ккал.
+              </p>
             </>
           )}
         </div>

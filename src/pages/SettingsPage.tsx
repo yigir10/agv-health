@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import {
   loadAiSettingsStatus,
+  saveAiKey,
   saveAiSettings,
   type AiProvider,
   type AiSettingsStatus,
@@ -21,6 +22,12 @@ const AI_PROVIDER_LABELS: Record<AiProvider, string> = {
   gemini: 'Google Gemini',
   openai: 'OpenAI',
   anthropic: 'Anthropic (Claude)',
+};
+
+const AI_DEFAULT_MODELS: Record<AiProvider, string> = {
+  gemini: 'gemini-3.5-flash-lite',
+  openai: 'gpt-6-luna',
+  anthropic: 'claude-haiku-5-5',
 };
 
 export function SettingsPage({ onBack }: SettingsPageProps) {
@@ -43,6 +50,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
   const [aiStatus, setAiStatus] = useState<AiSettingsStatus | null>(null);
   const [aiProvider, setAiProvider] = useState<AiProvider>('gemini');
+  const [aiModel, setAiModel] = useState('');
   const [aiApiKey, setAiApiKey] = useState('');
   const [aiLoading, setAiLoading] = useState(true);
   const [aiSaving, setAiSaving] = useState(false);
@@ -67,6 +75,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       const status = await loadAiSettingsStatus();
       setAiStatus(status);
       if (status?.provider) setAiProvider(status.provider);
+      if (status?.model) setAiModel(status.model);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Не удалось загрузить настройки ИИ', 'error');
     } finally {
@@ -78,20 +87,26 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     if (user) void loadAi();
   }, [user, loadAi]);
 
-  const saveAiKey = async () => {
+  const saveAiConfig = async () => {
     const key = aiApiKey.trim();
-    if (key.length < 8) {
+    const providerHasKey = aiStatus?.saved_providers?.includes(aiProvider) ?? false;
+
+    if (!providerHasKey && key.length < 8) {
       showToast('Вставь API-ключ ИИ', 'info');
       return;
     }
+
     setAiSaving(true);
     try {
-      await saveAiSettings({ provider: aiProvider, apiKey: key });
-      setAiApiKey('');
+      await saveAiSettings({ provider: aiProvider, model: aiModel.trim() || AI_DEFAULT_MODELS[aiProvider] });
+      if (!providerHasKey && key) {
+        await saveAiKey({ provider: aiProvider, apiKey: key });
+        setAiApiKey('');
+      }
       await loadAi();
-      showToast('Ключ ИИ сохранён', 'ok');
+      showToast(providerHasKey ? 'Настройки ИИ сохранены' : 'Настройки и ключ ИИ сохранены', 'ok');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Не удалось сохранить ключ ИИ', 'error');
+      showToast(err instanceof Error ? err.message : 'Не удалось сохранить настройки ИИ', 'error');
     } finally {
       setAiSaving(false);
     }
@@ -276,10 +291,10 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           <h2 className="text-sm font-semibold">ИИ-распознавание еды</h2>
           <p className="text-[11px] text-muted">
             {aiLoading
-              ? 'Проверяю сохранённый ключ...'
-              : aiStatus?.has_key
-                ? `Ключ сохранён: ${AI_PROVIDER_LABELS[aiStatus.provider]}`
-                : 'Ключ пока не сохранён'}
+              ? 'Проверяю сохранённые настройки...'
+              : aiStatus?.saved_providers && aiStatus.saved_providers.length > 0
+                ? `Сохранённые ключи ИИ: ${aiStatus.saved_providers.map((p) => AI_PROVIDER_LABELS[p]).join(', ')}`
+                : 'Ключи ИИ пока не сохранены'}
           </p>
         </div>
         <label className="block text-xs text-muted">
@@ -287,7 +302,12 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           <select
             className="field mt-1"
             value={aiProvider}
-            onChange={(e) => setAiProvider(e.target.value as AiProvider)}
+            onChange={(e) => {
+              const next = e.target.value as AiProvider;
+              setAiProvider(next);
+              setAiModel(AI_DEFAULT_MODELS[next]);
+              setAiApiKey('');
+            }}
           >
             <option value="gemini">Google Gemini</option>
             <option value="openai">OpenAI</option>
@@ -295,29 +315,60 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           </select>
         </label>
         <label className="block text-xs text-muted">
-          {aiStatus?.has_key ? 'Новый API-ключ (чтобы заменить)' : 'API-ключ'}
+          Модель (необязательно)
           <input
             className="field mt-1"
-            type="password"
+            type="text"
             autoComplete="off"
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
-            placeholder={aiStatus?.has_key ? 'Оставь пустым, если не меняешь' : 'Вставь ключ'}
-            value={aiApiKey}
-            onChange={(e) => setAiApiKey(e.target.value)}
+            value={aiModel}
+            placeholder={AI_DEFAULT_MODELS[aiProvider]}
+            onChange={(e) => setAiModel(e.target.value)}
           />
         </label>
         <p className="text-[11px] text-muted">
-          Ключ хранится в твоей базе Supabase, после сохранения не показывается и используется только серверной функцией ИИ.
+          Если оставить пустым, будет использоваться модель по умолчанию: {AI_DEFAULT_MODELS[aiProvider]}.
         </p>
+
+        {aiStatus?.saved_providers?.includes(aiProvider) ? (
+          <p className="text-[11px] text-muted">
+            Ключ для сервиса «{AI_PROVIDER_LABELS[aiProvider]}» уже сохранён и не меняется.
+          </p>
+        ) : (
+          <>
+            <label className="block text-xs text-muted">
+              API-ключ для сервиса «{AI_PROVIDER_LABELS[aiProvider]}»
+              <input
+                className="field mt-1"
+                type="password"
+                autoComplete="off"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="Вставь ключ"
+                value={aiApiKey}
+                onChange={(e) => setAiApiKey(e.target.value)}
+              />
+            </label>
+            <p className="text-[11px] text-muted">
+              Ключ сохраняется один раз в твоей базе Supabase, после сохранения не показывается и не меняется. Для каждого сервиса можно сохранить свой ключ.
+            </p>
+          </>
+        )}
+
         <button
           type="button"
           className="btn-primary w-full"
-          disabled={aiSaving || aiLoading || !aiApiKey.trim()}
-          onClick={() => void saveAiKey()}
+          disabled={
+            aiSaving ||
+            aiLoading ||
+            (!(aiStatus?.saved_providers?.includes(aiProvider) ?? false) && aiApiKey.trim().length < 8)
+          }
+          onClick={() => void saveAiConfig()}
         >
-          {aiSaving ? 'Сохраняю...' : 'Сохранить ключ ИИ'}
+          {aiSaving ? 'Сохраняю...' : 'Сохранить настройки ИИ'}
         </button>
       </section>
 

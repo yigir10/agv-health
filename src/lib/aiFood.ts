@@ -49,8 +49,9 @@ export type AiProvider = 'gemini' | 'openai' | 'anthropic';
 
 export interface AiSettingsStatus {
   provider: AiProvider;
+  model: string | null;
   has_key: boolean;
-  updated_at: string | null;
+  saved_providers: AiProvider[];
 }
 
 export async function loadAiSettingsStatus(): Promise<AiSettingsStatus | null> {
@@ -60,8 +61,16 @@ export async function loadAiSettingsStatus(): Promise<AiSettingsStatus | null> {
   return rows[0] ?? null;
 }
 
-export async function saveAiSettings(params: { provider: AiProvider; apiKey: string }): Promise<void> {
+export async function saveAiSettings(params: { provider: AiProvider; model: string }): Promise<void> {
   const { error } = await supabase.rpc('save_ai_settings', {
+    p_provider: params.provider,
+    p_model: params.model.trim(),
+  });
+  if (error) throw new Error(error.message || 'Не удалось сохранить настройки ИИ.');
+}
+
+export async function saveAiKey(params: { provider: AiProvider; apiKey: string }): Promise<void> {
+  const { error } = await supabase.rpc('save_ai_key', {
     p_provider: params.provider,
     p_api_key: params.apiKey.trim(),
   });

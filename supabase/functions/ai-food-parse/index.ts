@@ -52,6 +52,11 @@ function getServiceKey(): string {
 
 interface AiSettingsRow {
   provider: string;
+  model: string | null;
+}
+
+interface AiKeyRow {
+  provider: string;
   api_key: string;
 }
 
@@ -262,6 +267,7 @@ Deno.serve(async (req) => {
 
     let provider = (Deno.env.get('AI_PROVIDER') ?? 'gemini').toLowerCase();
     let apiKey = Deno.env.get('AI_API_KEY') ?? '';
+    let customModel = Deno.env.get('AI_MODEL') ?? '';
 
     const serviceKey = getServiceKey();
     if (serviceKey) {
@@ -270,7 +276,7 @@ Deno.serve(async (req) => {
       });
       const { data: savedSettings, error: settingsErr } = await adminClient
         .from('ai_settings')
-        .select('provider, api_key')
+        .select('provider, model')
         .eq('user_id', userData.user.id)
         .maybeSingle();
 
@@ -279,17 +285,29 @@ Deno.serve(async (req) => {
       }
       if (savedSettings) {
         const row = savedSettings as AiSettingsRow;
-        if (row.api_key) {
-          apiKey = row.api_key;
-          provider = (row.provider || 'gemini').toLowerCase();
-        }
+        provider = (row.provider || 'gemini').toLowerCase();
+        if (row.model) customModel = row.model;
+      }
+
+      const { data: savedKey, error: keyErr } = await adminClient
+        .from('ai_keys')
+        .select('provider, api_key')
+        .eq('user_id', userData.user.id)
+        .eq('provider', provider)
+        .maybeSingle();
+
+      if (keyErr) {
+        throw new Error(`Не удалось прочитать ключ ИИ: ${keyErr.message}`);
+      }
+      if (savedKey) {
+        apiKey = (savedKey as AiKeyRow).api_key;
       }
     }
 
     if (!apiKey) {
       return new Response(
         JSON.stringify({
-          error: 'Ключ ИИ не сохранён. Открой «Настройки» → «ИИ-распознавание еды» и вставь ключ.',
+          error: `Ключ ИИ для сервиса «${provider}» не сохранён. Открой «Настройки» → «ИИ-распознавание еды» и сохрани ключ.`,
         }),
         {
           status: 400,
@@ -310,7 +328,6 @@ Deno.serve(async (req) => {
     }
 
     const mode: 'meal' | 'label' = body.mode === 'label' ? 'label' : 'meal';
-    const customModel = Deno.env.get('AI_MODEL');
     const prompt = buildPrompt(mode, body.text?.trim());
 
     let rawText = '';

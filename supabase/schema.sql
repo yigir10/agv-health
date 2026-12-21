@@ -306,21 +306,61 @@ update public.profiles p
   ) w
  where p.user_id = w.user_id;
 
--- Настройки ИИ пользователя (ключ хранится только в базе; доступ через security definer функции).
+-- Настройки ИИ: выбранный сервис и модель.
 create table if not exists public.ai_settings (
   user_id uuid primary key references auth.users(id) on delete cascade,
   provider text not null default 'gemini' check (provider in ('gemini', 'openai', 'anthropic')),
-  api_key text not null check (char_length(api_key) between 8 and 500),
+  model text check (model is null or char_length(model) <= 120),
   updated_at timestamptz not null default now()
 );
+
+-- API-ключи пользователя: хранятся отдельно по сервисам и никогда не изменяются.
+create table if not exists public.ai_keys (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  provider text not null check (provider in ('gemini', 'openai', 'anthropic')),
+  api_key text not null check (char_length(api_key) between 8 and 500),
+  created_at timestamptz not null default now(),
+  primary key (user_id, provider)
+);
+
+alter table public.ai_settings
+  add column if not exists model text check (model is null or char_length(model) <= 120);
+
+do $$
+begin
+  if exists (
+    select 1
+    from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'ai_settings'
+      and column_name = 'api_key'
+  ) then
+    insert into public.ai_keys (user_id, provider, api_key, created_at)
+    select user_id, provider, api_key, updated_at
+    from public.ai_settings
+    where api_key is not null
+    on conflict (user_id, provider) do nothing;
+
+    alter table public.ai_settings drop column api_key;
+  end if;
+end;
+$$;
 
 alter table public.ai_settings enable row level security;
 revoke all on table public.ai_settings from public, anon, authenticated;
 grant select, insert, update, delete on table public.ai_settings to service_role;
 
+alter table public.ai_keys enable row level security;
+revoke all on table public.ai_keys from public, anon, authenticated, service_role;
+grant select on table public.ai_keys to service_role;
+
+drop function if exists public.save_ai_settings(text, text);
+drop function if exists public.get_ai_settings_status();
+drop function if exists public.delete_ai_settings();
+
 create or replace function public.save_ai_settings(
   p_provider text,
-  p_api_key text
+  p_model text
 )
 returns void
 language plpgsql
@@ -330,7 +370,41 @@ as $$
 declare
   v_user uuid := auth.uid();
   v_provider text := lower(trim(coalesce(p_provider, 'gemini')));
+  v_model text := nullif(trim(coalesce(p_model, '')), '');
+begin
+  if v_user is null then
+    raise exception 'Требуется авторизация.' using errcode = '28000';
+  end if;
+  if v_provider not in ('gemini', 'openai', 'anthropic') then
+    raise exception 'Неизвестный ИИ-сервис.' using errcode = '22023';
+  end if;
+  if v_model is not null and char_length(v_model) > 120 then
+    raise exception 'Слишком длинное название модели.' using errcode = '22023';
+  end if;
+
+  insert into public.ai_settings (user_id, provider, model, updated_at)
+  values (v_user, v_provider, v_model, now())
+  on conflict (user_id) do update
+    set provider = excluded.provider,
+        model = excluded.model,
+        updated_at = now();
+end;
+$$;
+
+create or replace function public.save_ai_key(
+  p_provider text,
+  p_api_key text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_provider text := lower(trim(coalesce(p_provider, 'gemini')));
   v_key text := trim(coalesce(p_api_key, ''));
+  v_rows integer := 0;
 begin
   if v_user is null then
     raise exception 'Требуется авторизация.' using errcode = '28000';
@@ -342,44 +416,51 @@ begin
     raise exception 'Некорректная длина API-ключа.' using errcode = '22023';
   end if;
 
-  insert into public.ai_settings (user_id, provider, api_key, updated_at)
-  values (v_user, v_provider, v_key, now())
-  on conflict (user_id) do update
-    set provider = excluded.provider,
-        api_key = excluded.api_key,
-        updated_at = now();
+  insert into public.ai_keys (user_id, provider, api_key)
+  values (v_user, v_provider, v_key)
+  on conflict (user_id, provider) do nothing;
+
+  get diagnostics v_rows = row_count;
+  return v_rows > 0;
 end;
 $$;
 
 create or replace function public.get_ai_settings_status()
-returns table (provider text, has_key boolean, updated_at timestamptz)
+returns table (
+  provider text,
+  model text,
+  has_key boolean,
+  saved_providers text[]
+)
 language sql
 stable
 security definer
 set search_path = public
 as $$
-  select s.provider, true as has_key, s.updated_at
-  from public.ai_settings s
-  where s.user_id = auth.uid();
-$$;
-
-create or replace function public.delete_ai_settings()
-returns void
-language plpgsql
-security definer
-set search_path = public
-as $$
-begin
-  if auth.uid() is null then
-    raise exception 'Требуется авторизация.' using errcode = '28000';
-  end if;
-  delete from public.ai_settings where user_id = auth.uid();
-end;
+  select
+    coalesce(s.provider, 'gemini') as provider,
+    s.model,
+    exists (
+      select 1
+      from public.ai_keys k
+      where k.user_id = u.uid
+        and k.provider = coalesce(s.provider, 'gemini')
+    ) as has_key,
+    coalesce(
+      (
+        select array_agg(k.provider order by k.provider)
+        from public.ai_keys k
+        where k.user_id = u.uid
+      ),
+      array[]::text[]
+    ) as saved_providers
+  from (select auth.uid() as uid) u
+  left join public.ai_settings s on s.user_id = u.uid;
 $$;
 
 revoke all on function public.save_ai_settings(text, text) from public, anon;
+revoke all on function public.save_ai_key(text, text) from public, anon;
 revoke all on function public.get_ai_settings_status() from public, anon;
-revoke all on function public.delete_ai_settings() from public, anon;
 grant execute on function public.save_ai_settings(text, text) to authenticated;
+grant execute on function public.save_ai_key(text, text) to authenticated;
 grant execute on function public.get_ai_settings_status() to authenticated;
-grant execute on function public.delete_ai_settings() to authenticated;

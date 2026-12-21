@@ -1,0 +1,59 @@
+import { useState } from 'react';
+import { BottomNav } from './components/BottomNav';
+import { Toast } from './components/Toast';
+import { useApp } from './context/AppContext';
+import { AuthPage } from './pages/AuthPage';
+import { FoodPage } from './pages/FoodPage';
+import { GymPage } from './pages/GymPage';
+import { ProgressPage } from './pages/ProgressPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { TodayPage } from './pages/TodayPage';
+import type { AppTab } from './types/database';
+
+export default function App() {
+  const { session, loading } = useApp();
+  const [activeTab, setActiveTab] = useState<AppTab>('today');
+  const [showSettings, setShowSettings] = useState(false);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-bg">
+        <div className="text-xl font-extrabold tracking-widest text-text">AGV</div>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <>
+        <Toast />
+        <AuthPage />
+      </>
+    );
+  }
+
+  if (showSettings) {
+    return (
+      <>
+        <Toast />
+        <SettingsPage onBack={() => setShowSettings(false)} />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Toast />
+      {activeTab === 'today' && (
+        <TodayPage
+          onOpenSettings={() => setShowSettings(true)}
+          onNavigate={setActiveTab}
+        />
+      )}
+      {activeTab === 'gym' && <GymPage />}
+      {activeTab === 'food' && <FoodPage />}
+      {activeTab === 'progress' && <ProgressPage />}
+      <BottomNav activeTab={activeTab} onChange={setActiveTab} />
+    </>
+  );
+}

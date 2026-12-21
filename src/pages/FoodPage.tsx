@@ -1,0 +1,289 @@
+import { ChevronLeft, ChevronRight, Copy, Plus, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { FoodAddSheet } from '../components/FoodAddSheet';
+import { useApp } from '../context/AppContext';
+import {
+  addDaysISO,
+  defaultMealByHour,
+  formatRuDate,
+  MEAL_LABELS,
+  MEAL_ORDER,
+  todayISO,
+} from '../lib/dates';
+import { fmtNum, parseNum, round1 } from '../lib/numbers';
+import { supabase } from '../lib/supabase';
+import type { FoodLog, MealType } from '../types/database';
+
+export function FoodPage() {
+  const { user, profile, showToast } = useApp();
+  const [date, setDate] = useState(() => todayISO());
+  const [logs, setLogs] = useState<FoodLog[]>([]);
+  const [sheetMeal, setSheetMeal] = useState<MealType | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editGrams, setEditGrams] = useState('');
+
+  const loadLogs = useCallback(async () => {
+    if (!user) return;
+    const { data } = await supabase
+      .from('food_logs')
+      .select('*')
+      .eq('user_id', user.id)
+      .eq('log_date', date)
+      .order('created_at', { ascending: true });
+    if (data) setLogs(data as FoodLog[]);
+  }, [user, date]);
+
+  useEffect(() => {
+    void loadLogs();
+  }, [loadLogs]);
+
+  const totals = logs.reduce(
+    (acc, r) => ({
+      kcal: acc.kcal + Number(r.kcal),
+      protein: acc.protein + Number(r.protein),
+      fat: acc.fat + Number(r.fat),
+      carbs: acc.carbs + Number(r.carbs),
+    }),
+    { kcal: 0, protein: 0, fat: 0, carbs: 0 },
+  );
+
+  const kcalGoal = profile?.kcal_goal ?? 2200;
+  const pGoal = profile?.protein_goal ?? 150;
+  const fGoal = profile?.fat_goal ?? 70;
+  const cGoal = profile?.carbs_goal ?? 240;
+  const kcalLeft = Math.round(kcalGoal - totals.kcal);
+
+  const deleteEntry = async (id: string) => {
+    await supabase.from('food_logs').delete().eq('id', id);
+    setLogs((prev) => prev.filter((x) => x.id !== id));
+  };
+
+  const saveEditedGrams = async (entry: FoodLog) => {
+    const newGrams = Math.max(1, parseNum(editGrams));
+    const ratio = newGrams / Math.max(1, Number(entry.grams));
+    const updated = {
+      grams: round1(newGrams),
+      kcal: round1(Number(entry.kcal) * ratio),
+      protein: round1(Number(entry.protein) * ratio),
+      fat: round1(Number(entry.fat) * ratio),
+      carbs: round1(Number(entry.carbs) * ratio),
+    };
+    const { error } = await supabase.from('food_logs').update(updated).eq('id', entry.id);
+    setEditingId(null);
+    if (!error) {
+      setLogs((prev) => prev.map((x) => (x.id === entry.id ? { ...x, ...updated } : x)));
+    }
+  };
+
+  const copyYesterdayMeal = async (meal: MealType) => {
+    if (!user) return;
+    const yesterday = addDaysISO(date, -1);
+    const { data } = await supabase
+      .from('food_logs')
+      .select('name, food_id, grams, kcal, protein, fat, carbs')
+      .eq('user_id', user.id)
+      .eq('log_date', yesterday)
+      .eq('meal_type', meal);
+
+    if (!data || data.length === 0) {
+      showToast('Вчера в этом приёме было пусто', 'info');
+      return;
+    }
+
+    const { error } = await supabase.from('food_logs').insert(
+      data.map((r) => ({
+        user_id: user.id,
+        log_date: date,
+        meal_type: meal,
+        food_id: r.food_id,
+        name: r.name,
+        grams: r.grams,
+        kcal: r.kcal,
+        protein: r.protein,
+        fat: r.fat,
+        carbs: r.carbs,
+      })),
+    );
+    if (error) {
+      showToast('Не удалось скопировать приём', 'error');
+      return;
+    }
+    showToast('Скопировано со вчерашнего дня', 'ok');
+    void loadLogs();
+  };
+
+  return (
+    <div className="max-w-lg mx-auto px-4 pt-4 pb-nav-safe pt-safe space-y-4">
+      <header className="flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => setDate((d) => addDaysISO(d, -1))}
+          className="w-11 h-11 rounded-xl bg-surface border border-border flex items-center justify-center"
+          aria-label="Предыдущий день"
+        >
+          <ChevronLeft className="w-5 h-5" />
+        </button>
+        <h1 className="text-lg font-semibold">{formatRuDate(date)}</h1>
+        <button
+          type="button"
+          onClick={() => setDate((d) => addDaysISO(d, 1))}
+          className="w-11 h-11 rounded-xl bg-surface border border-border flex items-center justify-center"
+          aria-label="Следующий день"
+        >
+          <ChevronRight className="w-5 h-5" />
+        </button>
+      </header>
+
+      <div className="card space-y-3 tabular-nums">
+        <div className="flex items-end justify-between">
+          <div>
+            <div className="text-xs text-muted">Съедено</div>
+            <div className="text-2xl font-bold">
+              {Math.round(totals.kcal)}{' '}
+              <span className="text-sm font-normal text-muted">/ {kcalGoal} ккал</span>
+            </div>
+          </div>
+          <div className={`text-sm font-semibold ${kcalLeft < 0 ? 'text-danger' : 'text-accent'}`}>
+            {kcalLeft >= 0 ? `Осталось ${kcalLeft}` : `Сверх +${Math.abs(kcalLeft)}`}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-3">
+          {[
+            { label: 'Б', val: totals.protein, goal: pGoal, color: 'bg-protein' },
+            { label: 'Ж', val: totals.fat, goal: fGoal, color: 'bg-fat' },
+            { label: 'У', val: totals.carbs, goal: cGoal, color: 'bg-carbs' },
+          ].map((m) => (
+            <div key={m.label} className="space-y-1">
+              <div className="flex justify-between text-xs">
+                <span className="text-muted">{m.label}</span>
+                <span>
+                  {fmtNum(m.val)}/{m.goal}
+                </span>
+              </div>
+              <div className="h-1.5 rounded-full bg-surface-2 overflow-hidden">
+                <div
+                  className={`h-full ${m.color}`}
+                  style={{ width: `${Math.min(100, (m.val / Math.max(1, m.goal)) * 100)}%` }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        {MEAL_ORDER.map((meal) => {
+          const mealLogs = logs.filter((r) => r.meal_type === meal);
+          const mealKcal = Math.round(mealLogs.reduce((s, r) => s + Number(r.kcal), 0));
+          return (
+            <section key={meal} className="card space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-baseline gap-2">
+                  <h2 className="font-semibold">{MEAL_LABELS[meal]}</h2>
+                  <span className="text-xs text-muted tabular-nums">{mealKcal} ккал</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => void copyYesterdayMeal(meal)}
+                    className="h-9 px-2 rounded-lg text-xs text-muted bg-surface-2 border border-border flex items-center gap-1"
+                    title="Повторить вчерашний"
+                  >
+                    <Copy className="w-3.5 h-3.5" /> Вчера
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSheetMeal(meal)}
+                    className="w-9 h-9 rounded-lg bg-surface-2 border border-border flex items-center justify-center text-accent"
+                    aria-label="Добавить в приём"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {mealLogs.length > 0 && (
+                <div className="divide-y divide-border">
+                  {mealLogs.map((entry) => (
+                    <div key={entry.id} className="py-2 first:pt-0 last:pb-0">
+                      {editingId === entry.id ? (
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm flex-1 truncate">{entry.name}</span>
+                          <input
+                            className="field min-h-[38px] w-20 px-2 text-center tabular-nums"
+                            inputMode="decimal"
+                            value={editGrams}
+                            onChange={(e) => setEditGrams(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="btn-primary min-h-[38px] px-3 text-xs"
+                            onClick={() => void saveEditedGrams(entry)}
+                          >
+                            Ок
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            className="flex-1 text-left"
+                            onClick={() => {
+                              setEditingId(entry.id);
+                              setEditGrams(String(entry.grams));
+                            }}
+                          >
+                            <div className="text-sm">{entry.name}</div>
+                            <div className="text-xs text-muted tabular-nums">
+                              {fmtNum(entry.grams)} г · Б {fmtNum(entry.protein)} · Ж{' '}
+                              {fmtNum(entry.fat)} · У {fmtNum(entry.carbs)}
+                            </div>
+                          </button>
+                          <span className="text-sm font-medium tabular-nums shrink-0">
+                            {Math.round(entry.kcal)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void deleteEntry(entry.id)}
+                            className="w-9 h-9 rounded-lg text-muted flex items-center justify-center shrink-0"
+                            aria-label="Удалить запись"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+
+      {/* Главная кнопка + */}
+      <button
+        type="button"
+        onClick={() => setSheetMeal(defaultMealByHour())}
+        className="fixed right-4 z-30 w-14 h-14 rounded-2xl bg-accent text-accent-fg flex items-center justify-center active:opacity-85"
+        style={{ bottom: 'calc(76px + env(safe-area-inset-bottom, 0px))' }}
+        aria-label="Добавить еду"
+      >
+        <Plus className="w-7 h-7" strokeWidth={2.5} />
+      </button>
+
+      {sheetMeal && (
+        <FoodAddSheet
+          logDate={date}
+          initialMeal={sheetMeal}
+          onClose={() => setSheetMeal(null)}
+          onSaved={() => {
+            setSheetMeal(null);
+            void loadLogs();
+          }}
+        />
+      )}
+    </div>
+  );
+}

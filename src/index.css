@@ -1,0 +1,96 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root,
+[data-theme='mono'] {
+  --bg: #0a0a0b;
+  --surface: #141416;
+  --surface-2: #1c1c20;
+  --border: #232327;
+  --text: #f5f5f7;
+  --muted: #8e8e93;
+  --accent: #f5f5f7;
+  --accent-fg: #0a0a0b;
+  --accent-soft: rgba(245, 245, 247, 0.12);
+  --protein: #60a5fa;
+  --fat: #f59e0b;
+  --carbs: #34d399;
+  --danger: #ef4444;
+  --ok: #22c55e;
+}
+
+[data-theme='blue'] {
+  --accent: #3b82f6;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(59, 130, 246, 0.16);
+}
+
+[data-theme='lime'] {
+  --accent: #a3e635;
+  --accent-fg: #0a0a0b;
+  --accent-soft: rgba(163, 230, 53, 0.16);
+}
+
+[data-theme='orange'] {
+  --accent: #fb923c;
+  --accent-fg: #0a0a0b;
+  --accent-soft: rgba(251, 146, 60, 0.16);
+}
+
+[data-theme='violet'] {
+  --accent: #a78bfa;
+  --accent-fg: #0a0a0b;
+  --accent-soft: rgba(167, 139, 250, 0.16);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  background-color: var(--bg);
+  color: var(--text);
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Защита от авто-зума в Safari на iPhone */
+input,
+textarea,
+select {
+  font-size: 16px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pb-nav-safe {
+  padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+}
+
+@layer components {
+  .card {
+    @apply bg-surface border border-border rounded-2xl p-4;
+  }
+
+  .btn-primary {
+    @apply bg-accent text-accent-fg font-semibold rounded-xl min-h-[48px] px-4 flex items-center justify-center gap-2 active:opacity-80 transition-opacity disabled:opacity-40;
+  }
+
+  .btn-secondary {
+    @apply bg-surface-2 text-text border border-border font-medium rounded-xl min-h-[44px] px-4 flex items-center justify-center gap-2 active:opacity-75 transition-opacity disabled:opacity-40;
+  }
+
+  .field {
+    @apply w-full bg-surface-2 border border-border rounded-xl px-3.5 min-h-[46px] text-text placeholder:text-muted focus:outline-none focus:border-accent;
+  }
+}

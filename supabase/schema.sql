@@ -1,0 +1,211 @@
+-- AGV HEALTH — полная схема базы данных (идемпотентная)
+-- Выполните целиком в Supabase: SQL Editor -> New query -> Run
+
+create extension if not exists pgcrypto;
+
+-- 1. Профиль и настройки пользователя
+create table if not exists public.profiles (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  kcal_goal integer not null default 2200 check (kcal_goal between 500 and 10000),
+  protein_goal integer not null default 150 check (protein_goal between 0 and 600),
+  fat_goal integer not null default 70 check (fat_goal between 0 and 400),
+  carbs_goal integer not null default 240 check (carbs_goal between 0 and 1200),
+  rest_seconds integer not null default 90 check (rest_seconds between 15 and 600),
+  theme text not null default 'mono' check (theme in ('mono', 'blue', 'lime', 'orange', 'violet')),
+  updated_at timestamptz not null default now()
+);
+
+-- 2. Справочник упражнений
+create table if not exists public.exercises (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  muscle_group text not null default 'Общее',
+  is_default boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_exercises_user on public.exercises(user_id);
+
+-- 3. Шаблоны тренировок
+create table if not exists public.workout_templates (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  sort_order integer not null default 0,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_templates_user on public.workout_templates(user_id);
+
+-- 4. Упражнения внутри шаблона
+create table if not exists public.workout_template_items (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  template_id uuid not null references public.workout_templates(id) on delete cascade,
+  exercise_id uuid not null references public.exercises(id) on delete cascade,
+  sort_order integer not null default 0,
+  target_sets integer not null default 3 check (target_sets between 1 and 20),
+  target_reps integer not null default 10 check (target_reps between 1 and 100)
+);
+create index if not exists idx_template_items_tpl on public.workout_template_items(template_id);
+
+-- 5. Выполненные тренировки
+create table if not exists public.workouts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  template_id uuid references public.workout_templates(id) on delete set null,
+  name text not null,
+  started_at timestamptz not null,
+  finished_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_workouts_user_date on public.workouts(user_id, finished_at desc);
+
+-- 6. Выполненные подходы
+create table if not exists public.workout_sets (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  workout_id uuid not null references public.workouts(id) on delete cascade,
+  exercise_id uuid not null references public.exercises(id) on delete cascade,
+  set_number integer not null check (set_number >= 1),
+  weight numeric(7,2) not null default 0 check (weight >= 0),
+  reps integer not null default 0 check (reps >= 0),
+  completed boolean not null default true,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_sets_user_exercise on public.workout_sets(user_id, exercise_id, created_at desc);
+create index if not exists idx_sets_workout on public.workout_sets(workout_id);
+
+-- 7. Личная база продуктов и блюд
+create table if not exists public.foods (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  barcode text,
+  kcal_per_100 numeric(7,2) not null default 0 check (kcal_per_100 >= 0),
+  protein_per_100 numeric(6,2) not null default 0 check (protein_per_100 >= 0),
+  fat_per_100 numeric(6,2) not null default 0 check (fat_per_100 >= 0),
+  carbs_per_100 numeric(6,2) not null default 0 check (carbs_per_100 >= 0),
+  source text not null default 'user' check (source in ('user', 'open_food_facts', 'ai_label', 'ai_meal')),
+  is_favorite boolean not null default false,
+  last_used_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+create unique index if not exists idx_foods_user_barcode
+  on public.foods(user_id, barcode) where barcode is not null;
+create index if not exists idx_foods_user_recent on public.foods(user_id, last_used_at desc);
+
+-- 8. Дневник питания (хранит снимок КБЖУ на момент записи)
+create table if not exists public.food_logs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  log_date date not null,
+  meal_type text not null check (meal_type in ('breakfast', 'lunch', 'dinner', 'snack')),
+  food_id uuid references public.foods(id) on delete set null,
+  name text not null,
+  grams numeric(7,1) not null default 100 check (grams > 0),
+  kcal numeric(7,1) not null default 0 check (kcal >= 0),
+  protein numeric(6,1) not null default 0 check (protein >= 0),
+  fat numeric(6,1) not null default 0 check (fat >= 0),
+  carbs numeric(6,1) not null default 0 check (carbs >= 0),
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_food_logs_user_date on public.food_logs(user_id, log_date);
+
+-- 9. Журнал веса тела
+create table if not exists public.weight_logs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  log_date date not null,
+  weight_kg numeric(5,2) not null check (weight_kg between 20 and 350),
+  created_at timestamptz not null default now(),
+  unique (user_id, log_date)
+);
+create index if not exists idx_weight_logs_user_date on public.weight_logs(user_id, log_date desc);
+
+-- RLS для всех таблиц (доступ строго к своим записям)
+alter table public.profiles enable row level security;
+alter table public.exercises enable row level security;
+alter table public.workout_templates enable row level security;
+alter table public.workout_template_items enable row level security;
+alter table public.workouts enable row level security;
+alter table public.workout_sets enable row level security;
+alter table public.foods enable row level security;
+alter table public.food_logs enable row level security;
+alter table public.weight_logs enable row level security;
+
+drop policy if exists "profiles_own" on public.profiles;
+create policy "profiles_own" on public.profiles
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "exercises_own" on public.exercises;
+create policy "exercises_own" on public.exercises
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "templates_own" on public.workout_templates;
+create policy "templates_own" on public.workout_templates
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "template_items_own" on public.workout_template_items;
+create policy "template_items_own" on public.workout_template_items
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "workouts_own" on public.workouts;
+create policy "workouts_own" on public.workouts
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "sets_own" on public.workout_sets;
+create policy "sets_own" on public.workout_sets
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "foods_own" on public.foods;
+create policy "foods_own" on public.foods
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "food_logs_own" on public.food_logs;
+create policy "food_logs_own" on public.food_logs
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "weight_logs_own" on public.weight_logs;
+create policy "weight_logs_own" on public.weight_logs
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Автосоздание профиля и базовых упражнений при регистрации нового пользователя
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.profiles (user_id)
+  values (new.id)
+  on conflict (user_id) do nothing;
+
+  insert into public.exercises (user_id, name, muscle_group, is_default) values
+    (new.id, 'Жим штанги лёжа', 'Грудь', true),
+    (new.id, 'Жим гантелей на наклонной', 'Грудь', true),
+    (new.id, 'Сведение рук в кроссовере', 'Грудь', true),
+    (new.id, 'Подтягивания', 'Спина', true),
+    (new.id, 'Тяга верхнего блока', 'Спина', true),
+    (new.id, 'Тяга штанги в наклоне', 'Спина', true),
+    (new.id, 'Тяга горизонтального блока', 'Спина', true),
+    (new.id, 'Приседания со штангой', 'Ноги', true),
+    (new.id, 'Жим ногами', 'Ноги', true),
+    (new.id, 'Румынская тяга', 'Ноги', true),
+    (new.id, 'Разгибания ног в тренажёре', 'Ноги', true),
+    (new.id, 'Сгибания ног в тренажёре', 'Ноги', true),
+    (new.id, 'Подъём на носки стоя', 'Ноги', true),
+    (new.id, 'Жим гантелей сидя', 'Плечи', true),
+    (new.id, 'Махи гантелями в стороны', 'Плечи', true),
+    (new.id, 'Подъём штанги на бицепс', 'Руки', true),
+    (new.id, 'Разгибания рук на блоке', 'Руки', true),
+    (new.id, 'Скручивания на пресс', 'Пресс', true);
+
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();

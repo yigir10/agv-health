@@ -1,0 +1,431 @@
+import { Check, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useApp } from '../context/AppContext';
+import { parseNum, safeUUID } from '../lib/numbers';
+import { clearActiveDraft, enqueueWorkout, saveActiveDraft } from '../lib/offlineQueue';
+import { supabase } from '../lib/supabase';
+import type { ActiveWorkoutDraft, Exercise } from '../types/database';
+
+interface LastSetHint {
+  weight: number;
+  reps: number;
+}
+
+interface ActiveWorkoutViewProps {
+  initialDraft: ActiveWorkoutDraft;
+  exercises: Exercise[];
+  onClose: () => void;
+  onFinished: () => void;
+}
+
+export function ActiveWorkoutView({
+  initialDraft,
+  exercises,
+  onClose,
+  onFinished,
+}: ActiveWorkoutViewProps) {
+  const { user, profile, showToast, syncNow } = useApp();
+  const [draft, setDraft] = useState<ActiveWorkoutDraft>(initialDraft);
+  const [hints, setHints] = useState<Record<string, LastSetHint[]>>({});
+  const [showPicker, setShowPicker] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [finishing, setFinishing] = useState(false);
+
+  // Таймер отдыха
+  const defaultRest = profile?.rest_seconds ?? 90;
+  const [restLeft, setRestLeft] = useState<number | null>(null);
+
+  useEffect(() => {
+    saveActiveDraft(draft);
+  }, [draft]);
+
+  useEffect(() => {
+    if (restLeft === null) return;
+    if (restLeft <= 0) {
+      if (typeof navigator.vibrate === 'function') {
+        navigator.vibrate([120, 60, 120]);
+      }
+      setRestLeft(null);
+      showToast('Отдых окончен', 'info');
+      return;
+    }
+    const id = window.setTimeout(() => setRestLeft((prev) => (prev === null ? null : prev - 1)), 1000);
+    return () => window.clearTimeout(id);
+  }, [restLeft, showToast]);
+
+  // Загружаем подсказки «прошлый раз» для каждого упражнения в тренировке
+  useEffect(() => {
+    if (!user || !navigator.onLine) return;
+    const ids = Array.from(new Set(draft.exercises.map((e) => e.exerciseId)));
+    const missingIds = ids.filter((id) => hints[id] === undefined);
+    if (missingIds.length === 0) return;
+
+    const loadHints = async () => {
+      const next: Record<string, LastSetHint[]> = {};
+      await Promise.all(
+        missingIds.map(async (exId) => {
+          const { data } = await supabase
+            .from('workout_sets')
+            .select('workout_id, set_number, weight, reps, created_at')
+            .eq('user_id', user.id)
+            .eq('exercise_id', exId)
+            .eq('completed', true)
+            .order('created_at', { ascending: false })
+            .limit(20);
+
+          if (!data || data.length === 0) {
+            next[exId] = [];
+            return;
+          }
+          const lastWorkoutId = data[0].workout_id;
+          next[exId] = data
+            .filter((s) => s.workout_id === lastWorkoutId)
+            .sort((a, b) => a.set_number - b.set_number)
+            .map((s) => ({ weight: Number(s.weight), reps: Number(s.reps) }));
+        }),
+      );
+      setHints((prev) => ({ ...prev, ...next }));
+    };
+
+    void loadHints();
+  }, [user, draft.exercises, hints]);
+
+  const updateSet = (exIdx: number, setIdx: number, patch: { weight?: string; reps?: string; completed?: boolean }) => {
+    setDraft((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((ex, i) =>
+        i !== exIdx
+          ? ex
+          : {
+              ...ex,
+              sets: ex.sets.map((s, j) => (j !== setIdx ? s : { ...s, ...patch })),
+            },
+      ),
+    }));
+  };
+
+  const toggleComplete = (exIdx: number, setIdx: number) => {
+    const current = draft.exercises[exIdx].sets[setIdx];
+    const nextDone = !current.completed;
+    updateSet(exIdx, setIdx, { completed: nextDone });
+    if (nextDone) {
+      setRestLeft(defaultRest);
+      if (typeof navigator.vibrate === 'function') {
+        navigator.vibrate(25);
+      }
+    }
+  };
+
+  const addSet = (exIdx: number) => {
+    setDraft((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((ex, i) => {
+        if (i !== exIdx) return ex;
+        const last = ex.sets[ex.sets.length - 1];
+        return {
+          ...ex,
+          sets: [
+            ...ex.sets,
+            {
+              id: safeUUID(),
+              weight: last?.weight ?? '',
+              reps: last?.reps ?? '',
+              completed: false,
+            },
+          ],
+        };
+      }),
+    }));
+  };
+
+  const removeSet = (exIdx: number, setIdx: number) => {
+    setDraft((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((ex, i) =>
+        i !== exIdx ? ex : { ...ex, sets: ex.sets.filter((_, j) => j !== setIdx) },
+      ),
+    }));
+  };
+
+  const addExercise = (ex: Exercise) => {
+    setDraft((prev) => ({
+      ...prev,
+      exercises: [
+        ...prev.exercises,
+        {
+          exerciseId: ex.id,
+          name: ex.name,
+          sets: [
+            { id: safeUUID(), weight: '', reps: '', completed: false },
+            { id: safeUUID(), weight: '', reps: '', completed: false },
+            { id: safeUUID(), weight: '', reps: '', completed: false },
+          ],
+        },
+      ],
+    }));
+    setShowPicker(false);
+    setPickerSearch('');
+  };
+
+  const removeExercise = (exIdx: number) => {
+    setDraft((prev) => ({
+      ...prev,
+      exercises: prev.exercises.filter((_, i) => i !== exIdx),
+    }));
+  };
+
+  const finishWorkout = async () => {
+    if (!user) return;
+    const completedSets = draft.exercises.flatMap((ex) =>
+      ex.sets
+        .map((s, idx) => ({
+          id: s.id,
+          user_id: user.id,
+          workout_id: draft.id,
+          exercise_id: ex.exerciseId,
+          set_number: idx + 1,
+          weight: parseNum(s.weight),
+          reps: Math.round(parseNum(s.reps)),
+          completed: s.completed,
+        }))
+        .filter((s) => s.completed && s.reps > 0),
+    );
+
+    if (completedSets.length === 0) {
+      if (!window.confirm('Нет ни одного отмеченного подхода. Завершить без сохранения?')) {
+        return;
+      }
+      clearActiveDraft();
+      onFinished();
+      return;
+    }
+
+    setFinishing(true);
+    enqueueWorkout({
+      id: draft.id,
+      user_id: user.id,
+      template_id: draft.templateId,
+      name: draft.name,
+      started_at: draft.startedAt,
+      finished_at: new Date().toISOString(),
+      sets: completedSets,
+    });
+    clearActiveDraft();
+    await syncNow();
+    setFinishing(false);
+    showToast('Тренировка сохранена', 'ok');
+    onFinished();
+  };
+
+  const cancelWorkout = () => {
+    if (window.confirm('Отменить текущую тренировку? Данные не сохранятся.')) {
+      clearActiveDraft();
+      onClose();
+    }
+  };
+
+  const formatTimer = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  };
+
+  const filteredExercises = exercises.filter((e) =>
+    e.name.toLowerCase().includes(pickerSearch.trim().toLowerCase()),
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 bg-bg flex flex-col pt-safe">
+      <header className="px-4 py-3 border-b border-border flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={cancelWorkout}
+          className="w-10 h-10 rounded-xl bg-surface border border-border flex items-center justify-center text-muted"
+          aria-label="Отменить"
+        >
+          <X className="w-5 h-5" />
+        </button>
+        <h1 className="font-semibold truncate flex-1 text-center">{draft.name}</h1>
+        <button
+          type="button"
+          disabled={finishing}
+          onClick={() => void finishWorkout()}
+          className="min-h-[40px] px-4 rounded-xl bg-accent text-accent-fg text-sm font-semibold"
+        >
+          {finishing ? '...' : 'Готово'}
+        </button>
+      </header>
+
+      <div className="flex-1 overflow-y-auto p-4 pb-36 space-y-4">
+        {draft.exercises.map((ex, exIdx) => {
+          const exHints = hints[ex.exerciseId] ?? [];
+          return (
+            <div key={`${ex.exerciseId}-${exIdx}`} className="card space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-semibold text-base">{ex.name}</h2>
+                <button
+                  type="button"
+                  onClick={() => removeExercise(exIdx)}
+                  className="w-9 h-9 rounded-lg text-muted flex items-center justify-center"
+                  aria-label="Убрать упражнение"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-[28px_1fr_72px_72px_48px] gap-2 text-[11px] text-muted px-1">
+                <span>#</span>
+                <span>Прошлый раз</span>
+                <span className="text-center">кг</span>
+                <span className="text-center">повт.</span>
+                <span />
+              </div>
+
+              <div className="space-y-2">
+                {ex.sets.map((set, setIdx) => {
+                  const prev = exHints[setIdx];
+                  return (
+                    <div
+                      key={set.id}
+                      className={`grid grid-cols-[28px_1fr_72px_72px_48px] gap-2 items-center rounded-xl p-1 transition-colors ${
+                        set.completed ? 'bg-accent-soft' : ''
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => removeSet(exIdx, setIdx)}
+                        className="text-xs font-semibold text-muted tabular-nums h-11 flex items-center justify-center"
+                        title="Удалить подход"
+                      >
+                        {setIdx + 1}
+                      </button>
+                      <span className="text-xs text-muted tabular-nums truncate">
+                        {prev ? `${prev.weight}×${prev.reps}` : '—'}
+                      </span>
+                      <input
+                        className="field min-h-[44px] px-1 text-center tabular-nums"
+                        inputMode="decimal"
+                        placeholder={prev ? String(prev.weight) : '0'}
+                        value={set.weight}
+                        onChange={(e) => updateSet(exIdx, setIdx, { weight: e.target.value })}
+                      />
+                      <input
+                        className="field min-h-[44px] px-1 text-center tabular-nums"
+                        inputMode="numeric"
+                        placeholder={prev ? String(prev.reps) : '0'}
+                        value={set.reps}
+                        onChange={(e) => updateSet(exIdx, setIdx, { reps: e.target.value })}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => toggleComplete(exIdx, setIdx)}
+                        className={`w-12 h-11 rounded-xl flex items-center justify-center border transition-colors ${
+                          set.completed
+                            ? 'bg-accent text-accent-fg border-accent'
+                            : 'bg-surface-2 text-muted border-border'
+                        }`}
+                        aria-label="Выполнить подход"
+                      >
+                        <Check className="w-5 h-5" strokeWidth={2.5} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                className="btn-secondary w-full text-sm"
+                onClick={() => addSet(exIdx)}
+              >
+                <Plus className="w-4 h-4" /> Подход
+              </button>
+            </div>
+          );
+        })}
+
+        <button
+          type="button"
+          className="btn-secondary w-full"
+          onClick={() => setShowPicker(true)}
+        >
+          <Plus className="w-4 h-4" /> Добавить упражнение
+        </button>
+      </div>
+
+      {/* Плавающий таймер отдыха */}
+      {restLeft !== null && (
+        <div className="fixed bottom-4 inset-x-4 z-50 max-w-lg mx-auto pb-safe">
+          <div className="bg-surface-2 border border-accent rounded-2xl px-4 py-3 flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[11px] text-muted">Отдых</div>
+              <div className="text-xl font-bold tabular-nums">{formatTimer(restLeft)}</div>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="btn-secondary min-h-[40px] px-3 text-sm tabular-nums"
+                onClick={() => setRestLeft((prev) => Math.max(0, (prev ?? 0) - 15))}
+              >
+                −15с
+              </button>
+              <button
+                type="button"
+                className="btn-secondary min-h-[40px] px-3 text-sm tabular-nums"
+                onClick={() => setRestLeft((prev) => (prev ?? 0) + 15)}
+              >
+                +15с
+              </button>
+              <button
+                type="button"
+                className="btn-primary min-h-[40px] px-3 text-sm"
+                onClick={() => setRestLeft(null)}
+              >
+                Пропустить
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Выбор упражнения */}
+      {showPicker && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center">
+          <div className="w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[82vh] flex flex-col pb-safe">
+            <div className="flex items-center justify-between p-4 border-b border-border">
+              <h2 className="font-semibold">Выбрать упражнение</h2>
+              <button
+                type="button"
+                className="w-9 h-9 rounded-lg bg-surface-2 flex items-center justify-center text-muted"
+                onClick={() => setShowPicker(false)}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3 overflow-y-auto">
+              <input
+                className="field"
+                placeholder="Поиск упражнения"
+                value={pickerSearch}
+                onChange={(e) => setPickerSearch(e.target.value)}
+              />
+              <div className="space-y-2">
+                {filteredExercises.map((ex) => (
+                  <button
+                    key={ex.id}
+                    type="button"
+                    className="w-full text-left bg-surface-2 border border-border rounded-xl p-3.5 flex items-center justify-between"
+                    onClick={() => addExercise(ex)}
+                  >
+                    <span className="font-medium text-sm">{ex.name}</span>
+                    <span className="text-xs text-muted">{ex.muscle_group}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

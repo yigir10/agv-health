@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#0A0A0B" />
+  <rect x="28" y="28" width="456" height="456" rx="92" fill="none" stroke="#232327" stroke-width="6" />
+  <text
+    x="256"
+    y="286"
+    text-anchor="middle"
+    font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Helvetica Neue', Arial, sans-serif"
+    font-size="152"
+    font-weight="800"
+    letter-spacing="4"
+    fill="#F5F5F7"
+  >AGV</text>
+  <rect x="176" y="328" width="160" height="8" rx="4" fill="#F5F5F7" opacity="0.85" />
+</svg>

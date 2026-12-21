@@ -1,0 +1,64 @@
+import type { AiFoodParsedItem } from '../types/database';
+import { supabase } from './supabase';
+
+export async function fileToCompressedBase64(
+  file: File,
+  maxSide = 1280,
+): Promise<{ base64: string; mimeType: string }> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Не удалось прочитать изображение.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Не удалось обработать фотографию.'));
+    el.src = dataUrl;
+  });
+
+  const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+  const width = Math.max(1, Math.round(img.width * scale));
+  const height = Math.max(1, Math.round(img.height * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Не удалось сжать фотографию.');
+  ctx.drawImage(img, 0, 0, width, height);
+
+  const compressedUrl = canvas.toDataURL('image/jpeg', 0.82);
+  const commaIdx = compressedUrl.indexOf(',');
+  return {
+    base64: compressedUrl.slice(commaIdx + 1),
+    mimeType: 'image/jpeg',
+  };
+}
+
+export interface ParseFoodParams {
+  mode: 'meal' | 'label';
+  text?: string;
+  imageBase64?: string;
+  mimeType?: string;
+}
+
+export async function parseFoodWithAI(params: ParseFoodParams): Promise<AiFoodParsedItem[]> {
+  const { data, error } = await supabase.functions.invoke<{
+    items?: AiFoodParsedItem[];
+    error?: string;
+  }>('ai-food-parse', { body: params });
+
+  if (error) {
+    throw new Error(error.message || 'Ошибка при обращении к ИИ-сервису.');
+  }
+  if (data?.error) {
+    throw new Error(data.error);
+  }
+  if (!data?.items || data.items.length === 0) {
+    throw new Error('ИИ не вернул распознанные позиции.');
+  }
+  return data.items;
+}

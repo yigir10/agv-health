@@ -1,4 +1,4 @@
-import { Check, Dumbbell, Scale, Settings, WifiOff } from 'lucide-react';
+import { Check, Dumbbell, Scale, WifiOff } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { formatRuDate, todayISO } from '../lib/dates';
@@ -8,11 +8,10 @@ import { supabase } from '../lib/supabase';
 import type { AppTab, FoodLog } from '../types/database';
 
 interface TodayPageProps {
-  onOpenSettings: () => void;
   onNavigate: (tab: AppTab) => void;
 }
 
-export function TodayPage({ onOpenSettings, onNavigate }: TodayPageProps) {
+export function TodayPage({ onNavigate }: TodayPageProps) {
   const { user, profile, isOnline, pendingSync, showToast } = useApp();
   const today = todayISO();
 
@@ -114,19 +113,8 @@ export function TodayPage({ onOpenSettings, onNavigate }: TodayPageProps) {
 
   return (
     <div className="max-w-lg mx-auto px-4 pt-4 pb-nav-safe pt-safe space-y-4">
-      <header className="flex items-center justify-between">
-        <div>
-          <p className="text-xs text-muted uppercase tracking-wider">AGV HEALTH</p>
-          <h1 className="text-2xl font-bold">{formatRuDate(today)}</h1>
-        </div>
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="w-11 h-11 rounded-xl bg-surface border border-border flex items-center justify-center text-text active:opacity-75"
-          aria-label="Настройки"
-        >
-          <Settings className="w-5 h-5" />
-        </button>
+      <header>
+        <h1 className="text-2xl font-bold">{formatRuDate(today)}</h1>
       </header>
 
       {(!isOnline || pendingSync > 0) && (

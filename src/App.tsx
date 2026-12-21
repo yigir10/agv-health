@@ -44,16 +44,15 @@ export default function App() {
   return (
     <>
       <Toast />
-      {activeTab === 'today' && (
-        <TodayPage
-          onOpenSettings={() => setShowSettings(true)}
-          onNavigate={setActiveTab}
-        />
-      )}
+      {activeTab === 'today' && <TodayPage onNavigate={setActiveTab} />}
       {activeTab === 'gym' && <GymPage />}
       {activeTab === 'food' && <FoodPage />}
       {activeTab === 'progress' && <ProgressPage />}
-      <BottomNav activeTab={activeTab} onChange={setActiveTab} />
+      <BottomNav
+        activeTab={activeTab}
+        onChange={setActiveTab}
+        onOpenSettings={() => setShowSettings(true)}
+      />
     </>
   );
 }

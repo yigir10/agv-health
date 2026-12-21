@@ -2,7 +2,7 @@ import { ArrowLeft, Download, LogOut, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { exportAllDataJSON, exportWeightAndFoodCSV } from '../lib/exportData';
-import { parseNum } from '../lib/numbers';
+import { parseNum, round1 } from '../lib/numbers';
 import { supabase } from '../lib/supabase';
 import { THEME_OPTIONS } from '../lib/theme';
 import type { AccentTheme, Exercise, FoodItem } from '../types/database';
@@ -17,6 +17,8 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const [kcal, setKcal] = useState(String(profile?.kcal_goal ?? 2200));
   const [fat, setFat] = useState(String(profile?.fat_goal ?? 70));
   const [rest, setRest] = useState(String(profile?.rest_seconds ?? 90));
+  const [proteinPerKg, setProteinPerKg] = useState(String(profile?.protein_per_kg ?? 2));
+  const [carbsPerKg, setCarbsPerKg] = useState(String(profile?.carbs_per_kg ?? 3));
   const [saving, setSaving] = useState(false);
 
   const proteinGoal = profile?.protein_goal ?? 150;
@@ -47,6 +49,8 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       kcal_goal: Math.max(500, Math.round(parseNum(kcal))),
       fat_goal: Math.max(0, Math.round(parseNum(fat))),
       rest_seconds: Math.max(15, Math.min(600, Math.round(parseNum(rest)))),
+      protein_per_kg: Math.min(10, Math.max(0, round1(parseNum(proteinPerKg)))),
+      carbs_per_kg: Math.min(20, Math.max(0, round1(parseNum(carbsPerKg)))),
     });
     setSaving(false);
     if (ok) showToast('Цели сохранены', 'ok');
@@ -150,6 +154,26 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
             />
           </label>
         </div>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="text-xs text-protein">
+            Белки (г на кг)
+            <input
+              className="field tabular-nums mt-1"
+              inputMode="decimal"
+              value={proteinPerKg}
+              onChange={(e) => setProteinPerKg(e.target.value)}
+            />
+          </label>
+          <label className="text-xs text-carbs">
+            Углеводы (г на кг)
+            <input
+              className="field tabular-nums mt-1"
+              inputMode="decimal"
+              value={carbsPerKg}
+              onChange={(e) => setCarbsPerKg(e.target.value)}
+            />
+          </label>
+        </div>
         <div className="grid grid-cols-3 gap-2">
           <label className="text-xs text-protein">
             Белки (г, авто)
@@ -181,7 +205,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
             />
           </label>
         </div>
-        <p className="text-[11px] text-muted">Белки и углеводы считаются автоматически от последнего веса: 2 г/кг белка и 3 г/кг углеводов.</p>
+        <p className="text-[11px] text-muted">Белки и углеводы считаются автоматически: последний вес × норма г/кг. После изменения нормы нажми «Сохранить цели».</p>
         <button
           type="button"
           className="btn-primary w-full"

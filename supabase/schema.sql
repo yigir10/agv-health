@@ -10,6 +10,8 @@ create table if not exists public.profiles (
   protein_goal integer not null default 150 check (protein_goal between 0 and 600),
   fat_goal integer not null default 70 check (fat_goal between 0 and 400),
   carbs_goal integer not null default 240 check (carbs_goal between 0 and 1200),
+  protein_per_kg numeric(4,1) not null default 2.0 check (protein_per_kg between 0 and 10),
+  carbs_per_kg numeric(4,1) not null default 3.0 check (carbs_per_kg between 0 and 20),
   rest_seconds integer not null default 90 check (rest_seconds between 15 and 600),
   theme text not null default 'mono' check (theme in ('mono', 'blue', 'lime', 'orange', 'violet')),
   updated_at timestamptz not null default now()
@@ -210,8 +212,12 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
 
+alter table public.profiles
+  add column if not exists protein_per_kg numeric(4,1) not null default 2.0 check (protein_per_kg between 0 and 10),
+  add column if not exists carbs_per_kg numeric(4,1) not null default 3.0 check (carbs_per_kg between 0 and 20);
+
 -- Автоматический пересчёт нормы белков и углеводов от последнего веса:
--- белки = 2 г/кг, углеводы = 3 г/кг (калории и жиры задаются вручную).
+-- белки = вес * protein_per_kg, углеводы = вес * carbs_per_kg.
 create or replace function public.recalc_macro_goals_from_weight()
 returns trigger
 language plpgsql
@@ -237,8 +243,8 @@ begin
 
   if latest_weight is not null then
     update public.profiles
-       set protein_goal = least(600, greatest(0, round(latest_weight * 2)))::integer,
-           carbs_goal = least(1200, greatest(0, round(latest_weight * 3)))::integer,
+       set protein_goal = least(600, greatest(0, round(latest_weight * protein_per_kg)))::integer,
+           carbs_goal = least(1200, greatest(0, round(latest_weight * carbs_per_kg)))::integer,
            updated_at = now()
      where user_id = target_user;
   end if;
@@ -250,15 +256,48 @@ begin
 end;
 $$;
 
+create or replace function public.apply_macro_rates_to_profile()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  latest_weight numeric;
+begin
+  if new.protein_per_kg is distinct from old.protein_per_kg
+     or new.carbs_per_kg is distinct from old.carbs_per_kg then
+    select weight_kg
+      into latest_weight
+      from public.weight_logs
+     where user_id = new.user_id
+     order by log_date desc
+     limit 1;
+
+    if latest_weight is not null then
+      new.protein_goal := least(600, greatest(0, round(latest_weight * new.protein_per_kg)))::integer;
+      new.carbs_goal := least(1200, greatest(0, round(latest_weight * new.carbs_per_kg)))::integer;
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
 drop trigger if exists on_weight_logs_recalc_macros on public.weight_logs;
 create trigger on_weight_logs_recalc_macros
   after insert or update or delete on public.weight_logs
   for each row execute function public.recalc_macro_goals_from_weight();
 
+drop trigger if exists on_profiles_apply_macro_rates on public.profiles;
+create trigger on_profiles_apply_macro_rates
+  before update of protein_per_kg, carbs_per_kg on public.profiles
+  for each row execute function public.apply_macro_rates_to_profile();
+
 -- Пересчитать цели для уже сохранённых записей веса.
 update public.profiles p
-   set protein_goal = least(600, greatest(0, round(w.weight_kg * 2)))::integer,
-       carbs_goal = least(1200, greatest(0, round(w.weight_kg * 3)))::integer,
+   set protein_goal = least(600, greatest(0, round(w.weight_kg * p.protein_per_kg)))::integer,
+       carbs_goal = least(1200, greatest(0, round(w.weight_kg * p.carbs_per_kg)))::integer,
        updated_at = now()
   from (
     select distinct on (user_id) user_id, weight_kg

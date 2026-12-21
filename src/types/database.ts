@@ -12,6 +12,8 @@ export interface Profile {
   protein_goal: number;
   fat_goal: number;
   carbs_goal: number;
+  protein_per_kg: number;
+  carbs_per_kg: number;
   rest_seconds: number;
   theme: AccentTheme;
   updated_at: string;

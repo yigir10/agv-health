@@ -155,14 +155,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
         applyTheme(patch.theme);
       }
       setProfile((prev) => (prev ? { ...prev, ...patch } : prev));
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('profiles')
         .update({ ...patch, updated_at: new Date().toISOString() })
-        .eq('user_id', session.user.id);
+        .eq('user_id', session.user.id)
+        .select('*')
+        .single();
 
       if (error) {
         showToast('Не удалось сохранить настройки', 'error');
         return false;
+      }
+
+      if (data) {
+        const p = data as Profile;
+        setProfile(p);
+        applyTheme(p.theme);
       }
       return true;
     },

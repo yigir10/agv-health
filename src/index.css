@@ -44,6 +44,18 @@
   --accent-soft: rgba(167, 139, 250, 0.16);
 }
 
+body::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: calc(env(safe-area-inset-top, 0px) + 1px);
+  background: var(--bg);
+  z-index: 9999;
+  pointer-events: none;
+}
+
 html,
 body,
 #root {

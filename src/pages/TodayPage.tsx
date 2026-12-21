@@ -1,7 +1,7 @@
 import { Check, Dumbbell, Scale, WifiOff } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { formatRuDate, todayISO } from '../lib/dates';
+import { formatRuDate, getWeekdayISO, todayISO, WEEKDAY_LABELS } from '../lib/dates';
 import { fmtNum, parseNum, round1 } from '../lib/numbers';
 import { enqueueWeight } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
@@ -21,6 +21,7 @@ export function TodayPage({ onNavigate }: TodayPageProps) {
 
   const [foodTotals, setFoodTotals] = useState({ kcal: 0, protein: 0, fat: 0, carbs: 0 });
   const [workoutDoneToday, setWorkoutDoneToday] = useState(false);
+  const [plannedName, setPlannedName] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     if (!user) return;
@@ -65,6 +66,23 @@ export function TodayPage({ onNavigate }: TodayPageProps) {
     );
     setFoodTotals(sums);
     setWorkoutDoneToday((workoutRes.data?.length ?? 0) > 0);
+
+    const { data: plan } = await supabase
+      .from('workout_schedule')
+      .select('template_id')
+      .eq('user_id', user.id)
+      .eq('weekday', getWeekdayISO())
+      .maybeSingle();
+    if (plan) {
+      const { data: tpl } = await supabase
+        .from('workout_templates')
+        .select('name')
+        .eq('id', plan.template_id)
+        .maybeSingle();
+      setPlannedName(tpl?.name ?? null);
+    } else {
+      setPlannedName(null);
+    }
   }, [user, today]);
 
   useEffect(() => {
@@ -222,6 +240,12 @@ export function TodayPage({ onNavigate }: TodayPageProps) {
             </span>
           )}
         </div>
+        {plannedName && (
+          <p className="text-sm text-muted">
+            По плану на {WEEKDAY_LABELS[getWeekdayISO()].toLowerCase()}:{' '}
+            <span className="text-accent font-medium">{plannedName}</span>
+          </p>
+        )}
         <button
           type="button"
           className="btn-primary w-full"

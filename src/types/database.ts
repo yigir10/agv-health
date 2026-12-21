@@ -46,6 +46,13 @@ export interface WorkoutTemplateItem {
   target_reps: number;
 }
 
+export interface WorkoutSchedule {
+  user_id: string;
+  weekday: number;
+  template_id: string;
+  updated_at: string;
+}
+
 export interface Workout {
   id: string;
   user_id: string;

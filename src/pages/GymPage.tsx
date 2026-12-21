@@ -1,7 +1,7 @@
-import { Play, Plus, Trash2, X } from 'lucide-react';
+import { CalendarDays, Play, Plus, Repeat, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { formatShortDate } from '../lib/dates';
+import { formatShortDate, getWeekdayISO, todayISO, WEEKDAY_LABELS, WEEKDAY_SHORT } from '../lib/dates';
 import { safeUUID } from '../lib/numbers';
 import { loadActiveDraft } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
@@ -9,6 +9,8 @@ import type {
   ActiveWorkoutDraft,
   Exercise,
   Workout,
+  WorkoutSchedule,
+  WorkoutSet,
   WorkoutTemplate,
   WorkoutTemplateItem,
 } from '../types/database';
@@ -24,6 +26,7 @@ export function GymPage() {
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [templates, setTemplates] = useState<TemplateWithItems[]>([]);
   const [history, setHistory] = useState<Workout[]>([]);
+  const [schedule, setSchedule] = useState<WorkoutSchedule[]>([]);
   const [activeDraft, setActiveDraft] = useState<ActiveWorkoutDraft | null>(() => loadActiveDraft());
 
   // Конструктор шаблона
@@ -34,7 +37,7 @@ export function GymPage() {
 
   const loadGymData = useCallback(async () => {
     if (!user) return;
-    const [exRes, tplRes, itemRes, wRes] = await Promise.all([
+    const [exRes, tplRes, itemRes, wRes, schRes] = await Promise.all([
       supabase.from('exercises').select('*').eq('user_id', user.id).order('name'),
       supabase.from('workout_templates').select('*').eq('user_id', user.id).order('sort_order'),
       supabase.from('workout_template_items').select('*').eq('user_id', user.id).order('sort_order'),
@@ -44,10 +47,12 @@ export function GymPage() {
         .eq('user_id', user.id)
         .order('finished_at', { ascending: false })
         .limit(12),
+      supabase.from('workout_schedule').select('*').eq('user_id', user.id),
     ]);
 
     if (exRes.data) setExercises(exRes.data as Exercise[]);
     if (wRes.data) setHistory(wRes.data as Workout[]);
+    if (schRes.data) setSchedule(schRes.data as WorkoutSchedule[]);
 
     const tpls = (tplRes.data ?? []) as WorkoutTemplate[];
     const items = (itemRes.data ?? []) as WorkoutTemplateItem[];
@@ -144,6 +149,88 @@ export function GymPage() {
     void loadGymData();
   };
 
+  const todayWeekday = getWeekdayISO(todayISO());
+  const scheduleMap = new Map(schedule.map((s) => [s.weekday, s.template_id]));
+  const todayTemplateId = scheduleMap.get(todayWeekday) ?? '';
+  const todayTemplate = templates.find((t) => t.id === todayTemplateId) ?? null;
+
+  const saveScheduleDay = async (weekday: number, templateId: string) => {
+    if (!user) return;
+    if (!templateId) {
+      const { error } = await supabase
+        .from('workout_schedule')
+        .delete()
+        .eq('user_id', user.id)
+        .eq('weekday', weekday);
+      if (error) {
+        showToast('Не удалось убрать тренировку из расписания', 'error');
+        return;
+      }
+      setSchedule((prev) => prev.filter((s) => s.weekday !== weekday));
+      return;
+    }
+    const { error } = await supabase
+      .from('workout_schedule')
+      .upsert(
+        { user_id: user.id, weekday, template_id: templateId, updated_at: new Date().toISOString() },
+        { onConflict: 'user_id,weekday' },
+      );
+    if (error) {
+      showToast('Не удалось сохранить расписание', 'error');
+      return;
+    }
+    setSchedule((prev) => [
+      ...prev.filter((s) => s.weekday !== weekday),
+      { user_id: user.id, weekday, template_id: templateId, updated_at: new Date().toISOString() },
+    ]);
+    showToast('Расписание сохранено', 'ok');
+  };
+
+  const repeatWorkout = async (w: Workout) => {
+    if (!user) return;
+    const { data, error } = await supabase
+      .from('workout_sets')
+      .select('*')
+      .eq('user_id', user.id)
+      .eq('workout_id', w.id)
+      .order('set_number');
+    if (error) {
+      showToast('Не удалось загрузить тренировку', 'error');
+      return;
+    }
+    const saved = (data ?? []) as WorkoutSet[];
+    if (saved.length === 0) {
+      showToast('В этой тренировке не было подходов', 'info');
+      return;
+    }
+    const order: string[] = [];
+    const byEx = new Map<string, WorkoutSet[]>();
+    for (const s of saved) {
+      if (!byEx.has(s.exercise_id)) {
+        byEx.set(s.exercise_id, []);
+        order.push(s.exercise_id);
+      }
+      byEx.get(s.exercise_id)!.push(s);
+    }
+    const draft: ActiveWorkoutDraft = {
+      id: safeUUID(),
+      templateId: w.template_id,
+      name: w.name,
+      startedAt: new Date().toISOString(),
+      exercises: order.map((exId) => ({
+        exerciseId: exId,
+        name: exerciseName(exId),
+        sets: (byEx.get(exId) ?? []).map((s) => ({
+          id: safeUUID(),
+          weight: Number(s.weight) > 0 ? String(Number(s.weight)) : '',
+          reps: Number(s.reps) > 0 ? String(Number(s.reps)) : '',
+          completed: false,
+        })),
+      })),
+    };
+    setActiveDraft(draft);
+  };
+
   if (activeDraft) {
     return (
       <ActiveWorkoutView
@@ -170,6 +257,26 @@ export function GymPage() {
           <Plus className="w-4 h-4" /> Шаблон
         </button>
       </header>
+
+      {todayTemplate && (
+        <div className="card flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <CalendarDays className="w-5 h-5 text-accent shrink-0" />
+            <div className="min-w-0">
+              <p className="text-xs text-muted">Сегодня по плану</p>
+              <p className="font-semibold text-sm truncate">{todayTemplate.name}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn-primary min-h-[40px] px-3 text-sm shrink-0"
+            onClick={() => startTemplate(todayTemplate)}
+          >
+            <Play className="w-4 h-4" fill="currentColor" />
+            Начать
+          </button>
+        </div>
+      )}
 
       <button type="button" className="btn-primary w-full" onClick={startEmpty}>
         <Play className="w-4 h-4" fill="currentColor" />
@@ -215,17 +322,56 @@ export function GymPage() {
       </section>
 
       <section className="space-y-2.5">
+        <h2 className="text-sm font-medium text-muted">Расписание по дням</h2>
+        <div className="card space-y-2">
+          {[1, 2, 3, 4, 5, 6, 7].map((wd) => (
+            <div key={wd} className="flex items-center gap-2">
+              <span
+                className={`text-sm w-8 shrink-0 ${
+                  wd === todayWeekday ? 'text-accent font-semibold' : 'text-muted'
+                }`}
+              >
+                {WEEKDAY_SHORT[wd]}
+              </span>
+              <select
+                className="field flex-1"
+                value={scheduleMap.get(wd) ?? ''}
+                onChange={(e) => void saveScheduleDay(wd, e.target.value)}
+              >
+                <option value="">— не задано —</option>
+                {templates.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>
+                    {tpl.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="space-y-2.5">
         <h2 className="text-sm font-medium text-muted">Последние тренировки</h2>
         {history.length === 0 ? (
           <p className="text-sm text-muted">Пока нет завершённых тренировок.</p>
         ) : (
           <div className="space-y-2">
             {history.map((w) => (
-              <div key={w.id} className="card py-3 flex items-center justify-between">
-                <span className="font-medium text-sm">{w.name}</span>
-                <span className="text-xs text-muted tabular-nums">
-                  {formatShortDate(w.finished_at.slice(0, 10))}
-                </span>
+              <div key={w.id} className="card py-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="font-medium text-sm block truncate">{w.name}</span>
+                  <span className="text-xs text-muted tabular-nums">
+                    {formatShortDate(w.finished_at.slice(0, 10))}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary min-h-[40px] px-3 text-sm shrink-0"
+                  onClick={() => void repeatWorkout(w)}
+                >
+                  <Repeat className="w-4 h-4" />
+                  Повторить
+                </button>
               </div>
             ))}
           </div>

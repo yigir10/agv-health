@@ -82,3 +82,29 @@ export function computeWeightTrend(logs: WeightLog[]): WeightTrendPoint[] {
     };
   });
 }
+
+export const WEEKDAY_LABELS: Record<number, string> = {
+  1: 'Понедельник',
+  2: 'Вторник',
+  3: 'Среда',
+  4: 'Четверг',
+  5: 'Пятница',
+  6: 'Суббота',
+  7: 'Воскресенье',
+};
+
+export const WEEKDAY_SHORT: Record<number, string> = {
+  1: 'Пн',
+  2: 'Вт',
+  3: 'Ср',
+  4: 'Чт',
+  5: 'Пт',
+  6: 'Сб',
+  7: 'Вс',
+};
+
+export function getWeekdayISO(iso?: string): number {
+  const [y, m, d] = (iso ?? todayISO()).split('-').map(Number);
+  const day = new Date(y, m - 1, d).getDay();
+  return ((day + 6) % 7) + 1;
+}

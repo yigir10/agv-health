@@ -462,3 +462,19 @@ revoke all on function public.get_ai_settings_status() from public, anon;
 grant execute on function public.save_ai_settings(text, text) to authenticated;
 grant execute on function public.save_ai_key(text, text) to authenticated;
 grant execute on function public.get_ai_settings_status() to authenticated;
+
+-- Расписание тренировок по дням недели (1 = понедельник ... 7 = воскресенье).
+create table if not exists public.workout_schedule (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  weekday smallint not null check (weekday between 1 and 7),
+  template_id uuid not null references public.workout_templates(id) on delete cascade,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, weekday)
+);
+create index if not exists idx_workout_schedule_user on public.workout_schedule(user_id);
+alter table public.workout_schedule enable row level security;
+revoke all on table public.workout_schedule from public, anon;
+grant select, insert, update, delete on table public.workout_schedule to authenticated;
+drop policy if exists "workout_schedule_own" on public.workout_schedule;
+create policy "workout_schedule_own" on public.workout_schedule
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);

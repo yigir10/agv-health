@@ -12,7 +12,7 @@ interface TodayPageProps {
 }
 
 export function TodayPage({ onNavigate }: TodayPageProps) {
-  const { user, profile, isOnline, pendingSync, showToast } = useApp();
+  const { user, profile, isOnline, pendingSync, showToast, refreshProfile } = useApp();
   const today = todayISO();
 
   const [todayWeight, setTodayWeight] = useState<number | null>(null);
@@ -100,6 +100,7 @@ export function TodayPage({ onNavigate }: TodayPageProps) {
       enqueueWeight({ user_id: user.id, log_date: today, weight_kg: val });
       showToast('Сохранено локально, отправим позже', 'info');
     } else {
+      await refreshProfile();
       showToast('Вес сохранён', 'ok');
     }
   };

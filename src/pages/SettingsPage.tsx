@@ -15,11 +15,12 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const { user, profile, updateProfile, signOut, showToast } = useApp();
 
   const [kcal, setKcal] = useState(String(profile?.kcal_goal ?? 2200));
-  const [protein, setProtein] = useState(String(profile?.protein_goal ?? 150));
   const [fat, setFat] = useState(String(profile?.fat_goal ?? 70));
-  const [carbs, setCarbs] = useState(String(profile?.carbs_goal ?? 240));
   const [rest, setRest] = useState(String(profile?.rest_seconds ?? 90));
   const [saving, setSaving] = useState(false);
+
+  const proteinGoal = profile?.protein_goal ?? 150;
+  const carbsGoal = profile?.carbs_goal ?? 240;
 
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [newExName, setNewExName] = useState('');
@@ -44,9 +45,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     setSaving(true);
     const ok = await updateProfile({
       kcal_goal: Math.max(500, Math.round(parseNum(kcal))),
-      protein_goal: Math.max(0, Math.round(parseNum(protein))),
       fat_goal: Math.max(0, Math.round(parseNum(fat))),
-      carbs_goal: Math.max(0, Math.round(parseNum(carbs))),
       rest_seconds: Math.max(15, Math.min(600, Math.round(parseNum(rest)))),
     });
     setSaving(false);
@@ -153,12 +152,13 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         </div>
         <div className="grid grid-cols-3 gap-2">
           <label className="text-xs text-protein">
-            Белки (г)
+            Белки (г, авто)
             <input
-              className="field tabular-nums mt-1"
+              className="field tabular-nums mt-1 opacity-70"
               inputMode="numeric"
-              value={protein}
-              onChange={(e) => setProtein(e.target.value)}
+              value={proteinGoal}
+              readOnly
+              tabIndex={-1}
             />
           </label>
           <label className="text-xs text-fat">
@@ -171,15 +171,17 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
             />
           </label>
           <label className="text-xs text-carbs">
-            Углеводы (г)
+            Углеводы (г, авто)
             <input
-              className="field tabular-nums mt-1"
+              className="field tabular-nums mt-1 opacity-70"
               inputMode="numeric"
-              value={carbs}
-              onChange={(e) => setCarbs(e.target.value)}
+              value={carbsGoal}
+              readOnly
+              tabIndex={-1}
             />
           </label>
         </div>
+        <p className="text-[11px] text-muted">Белки и углеводы считаются автоматически от последнего веса: 2 г/кг белка и 3 г/кг углеводов.</p>
         <button
           type="button"
           className="btn-primary w-full"

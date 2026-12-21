@@ -209,3 +209,60 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
+
+-- Автоматический пересчёт нормы белков и углеводов от последнего веса:
+-- белки = 2 г/кг, углеводы = 3 г/кг (калории и жиры задаются вручную).
+create or replace function public.recalc_macro_goals_from_weight()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  target_user uuid;
+  latest_weight numeric;
+begin
+  if tg_op = 'DELETE' then
+    target_user := old.user_id;
+  else
+    target_user := new.user_id;
+  end if;
+
+  select weight_kg
+    into latest_weight
+    from public.weight_logs
+   where user_id = target_user
+   order by log_date desc
+   limit 1;
+
+  if latest_weight is not null then
+    update public.profiles
+       set protein_goal = least(600, greatest(0, round(latest_weight * 2)))::integer,
+           carbs_goal = least(1200, greatest(0, round(latest_weight * 3)))::integer,
+           updated_at = now()
+     where user_id = target_user;
+  end if;
+
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_weight_logs_recalc_macros on public.weight_logs;
+create trigger on_weight_logs_recalc_macros
+  after insert or update or delete on public.weight_logs
+  for each row execute function public.recalc_macro_goals_from_weight();
+
+-- Пересчитать цели для уже сохранённых записей веса.
+update public.profiles p
+   set protein_goal = least(600, greatest(0, round(w.weight_kg * 2)))::integer,
+       carbs_goal = least(1200, greatest(0, round(w.weight_kg * 3)))::integer,
+       updated_at = now()
+  from (
+    select distinct on (user_id) user_id, weight_kg
+      from public.weight_logs
+     order by user_id, log_date desc
+  ) w
+ where p.user_id = w.user_id;

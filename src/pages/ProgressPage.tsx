@@ -19,7 +19,7 @@ type ProgressMode = 'weight' | 'exercises';
 type RangeDays = 30 | 90 | 365 | 0;
 
 export function ProgressPage() {
-  const { user } = useApp();
+  const { user, refreshProfile } = useApp();
   const [mode, setMode] = useState<ProgressMode>('weight');
   const [rangeDays, setRangeDays] = useState<RangeDays>(30);
 
@@ -70,8 +70,10 @@ export function ProgressPage() {
     latestTrend && firstTrend ? latestTrend.trend - firstTrend.trend : null;
 
   const deleteWeight = async (id: string) => {
-    await supabase.from('weight_logs').delete().eq('id', id);
+    const { error } = await supabase.from('weight_logs').delete().eq('id', id);
+    if (error) return;
     setWeights((prev) => prev.filter((w) => w.id !== id));
+    await refreshProfile();
   };
 
   const usedExercises = useMemo(() => {

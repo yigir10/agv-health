@@ -92,9 +92,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const { synced, remaining } = await flushOfflineQueue(uid);
     setPendingSync(remaining);
     if (synced > 0) {
+      await refreshProfile();
       showToast(`Синхронизировано записей: ${synced}`, 'ok');
     }
-  }, [session?.user?.id, showToast]);
+  }, [session?.user?.id, showToast, refreshProfile]);
 
   useEffect(() => {
     if (!isSupabaseConfigured) {

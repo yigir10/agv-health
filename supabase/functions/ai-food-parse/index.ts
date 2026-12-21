@@ -37,6 +37,24 @@ function getPublishableKey(): string {
   return Deno.env.get('SUPABASE_ANON_KEY') ?? '';
 }
 
+function getServiceKey(): string {
+  const rawNew = Deno.env.get('SUPABASE_SECRET_KEYS');
+  if (rawNew) {
+    try {
+      const parsed = JSON.parse(rawNew) as Record<string, string>;
+      if (parsed.default) return parsed.default;
+    } catch {
+      // fallback below
+    }
+  }
+  return Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+}
+
+interface AiSettingsRow {
+  provider: string;
+  api_key: string;
+}
+
 function buildPrompt(mode: 'meal' | 'label', text?: string): string {
   if (mode === 'label') {
     return [
@@ -242,12 +260,39 @@ Deno.serve(async (req) => {
       });
     }
 
-    const apiKey = Deno.env.get('AI_API_KEY');
+    let provider = (Deno.env.get('AI_PROVIDER') ?? 'gemini').toLowerCase();
+    let apiKey = Deno.env.get('AI_API_KEY') ?? '';
+
+    const serviceKey = getServiceKey();
+    if (serviceKey) {
+      const adminClient = createClient(supabaseUrl, serviceKey, {
+        auth: { autoRefreshToken: false, persistSession: false },
+      });
+      const { data: savedSettings, error: settingsErr } = await adminClient
+        .from('ai_settings')
+        .select('provider, api_key')
+        .eq('user_id', userData.user.id)
+        .maybeSingle();
+
+      if (settingsErr) {
+        throw new Error(`Не удалось прочитать настройки ИИ: ${settingsErr.message}`);
+      }
+      if (savedSettings) {
+        const row = savedSettings as AiSettingsRow;
+        if (row.api_key) {
+          apiKey = row.api_key;
+          provider = (row.provider || 'gemini').toLowerCase();
+        }
+      }
+    }
+
     if (!apiKey) {
       return new Response(
-        JSON.stringify({ error: 'На сервере ещё не настроен ключ ИИ (AI_API_KEY).' }),
+        JSON.stringify({
+          error: 'Ключ ИИ не сохранён. Открой «Настройки» → «ИИ-распознавание еды» и вставь ключ.',
+        }),
         {
-          status: 500,
+          status: 400,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         },
       );
@@ -265,7 +310,6 @@ Deno.serve(async (req) => {
     }
 
     const mode: 'meal' | 'label' = body.mode === 'label' ? 'label' : 'meal';
-    const provider = (Deno.env.get('AI_PROVIDER') ?? 'gemini').toLowerCase();
     const customModel = Deno.env.get('AI_MODEL');
     const prompt = buildPrompt(mode, body.text?.trim());
 

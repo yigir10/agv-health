@@ -45,6 +45,34 @@ export interface ParseFoodParams {
   mimeType?: string;
 }
 
+export type AiProvider = 'gemini' | 'openai' | 'anthropic';
+
+export interface AiSettingsStatus {
+  provider: AiProvider;
+  has_key: boolean;
+  updated_at: string | null;
+}
+
+export async function loadAiSettingsStatus(): Promise<AiSettingsStatus | null> {
+  const { data, error } = await supabase.rpc('get_ai_settings_status');
+  if (error) throw new Error(error.message || 'Не удалось загрузить настройки ИИ.');
+  const rows = (data ?? []) as AiSettingsStatus[];
+  return rows[0] ?? null;
+}
+
+export async function saveAiSettings(params: { provider: AiProvider; apiKey: string }): Promise<void> {
+  const { error } = await supabase.rpc('save_ai_settings', {
+    p_provider: params.provider,
+    p_api_key: params.apiKey.trim(),
+  });
+  if (error) throw new Error(error.message || 'Не удалось сохранить ключ ИИ.');
+}
+
+export async function deleteAiSettings(): Promise<void> {
+  const { error } = await supabase.rpc('delete_ai_settings');
+  if (error) throw new Error(error.message || 'Не удалось удалить ключ ИИ.');
+}
+
 export async function parseFoodWithAI(params: ParseFoodParams): Promise<AiFoodParsedItem[]> {
   const { data, error } = await supabase.functions.invoke<{
     items?: AiFoodParsedItem[];

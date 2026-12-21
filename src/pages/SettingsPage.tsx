@@ -1,6 +1,13 @@
 import { ArrowLeft, Download, LogOut, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
+import {
+  deleteAiSettings,
+  loadAiSettingsStatus,
+  saveAiSettings,
+  type AiProvider,
+  type AiSettingsStatus,
+} from '../lib/aiFood';
 import { exportAllDataJSON, exportWeightAndFoodCSV } from '../lib/exportData';
 import { parseNum, round1 } from '../lib/numbers';
 import { supabase } from '../lib/supabase';
@@ -10,6 +17,12 @@ import type { AccentTheme, Exercise, FoodItem } from '../types/database';
 interface SettingsPageProps {
   onBack: () => void;
 }
+
+const AI_PROVIDER_LABELS: Record<AiProvider, string> = {
+  gemini: 'Google Gemini',
+  openai: 'OpenAI',
+  anthropic: 'Anthropic (Claude)',
+};
 
 export function SettingsPage({ onBack }: SettingsPageProps) {
   const { user, profile, updateProfile, signOut, showToast } = useApp();
@@ -29,6 +42,12 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const [newExGroup, setNewExGroup] = useState('Общее');
   const [foods, setFoods] = useState<FoodItem[]>([]);
 
+  const [aiStatus, setAiStatus] = useState<AiSettingsStatus | null>(null);
+  const [aiProvider, setAiProvider] = useState<AiProvider>('gemini');
+  const [aiApiKey, setAiApiKey] = useState('');
+  const [aiLoading, setAiLoading] = useState(true);
+  const [aiSaving, setAiSaving] = useState(false);
+
   const loadRefs = useCallback(async () => {
     if (!user) return;
     const [exRes, foodRes] = await Promise.all([
@@ -42,6 +61,57 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   useEffect(() => {
     void loadRefs();
   }, [loadRefs]);
+
+  const loadAi = useCallback(async () => {
+    setAiLoading(true);
+    try {
+      const status = await loadAiSettingsStatus();
+      setAiStatus(status);
+      if (status?.provider) setAiProvider(status.provider);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Не удалось загрузить настройки ИИ', 'error');
+    } finally {
+      setAiLoading(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    if (user) void loadAi();
+  }, [user, loadAi]);
+
+  const saveAiKey = async () => {
+    const key = aiApiKey.trim();
+    if (key.length < 8) {
+      showToast('Вставь API-ключ ИИ', 'info');
+      return;
+    }
+    setAiSaving(true);
+    try {
+      await saveAiSettings({ provider: aiProvider, apiKey: key });
+      setAiApiKey('');
+      await loadAi();
+      showToast('Ключ ИИ сохранён', 'ok');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Не удалось сохранить ключ ИИ', 'error');
+    } finally {
+      setAiSaving(false);
+    }
+  };
+
+  const removeAiKey = async () => {
+    if (!window.confirm('Удалить сохранённый ключ ИИ?')) return;
+    setAiSaving(true);
+    try {
+      await deleteAiSettings();
+      setAiApiKey('');
+      await loadAi();
+      showToast('Ключ ИИ удалён', 'ok');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Не удалось удалить ключ ИИ', 'error');
+    } finally {
+      setAiSaving(false);
+    }
+  };
 
   const saveGoals = async () => {
     setSaving(true);
@@ -214,6 +284,67 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         >
           {saving ? 'Сохраняю...' : 'Сохранить цели'}
         </button>
+      </section>
+
+      {/* ИИ-распознавание еды */}
+      <section className="card space-y-3">
+        <div className="space-y-1">
+          <h2 className="text-sm font-semibold">ИИ-распознавание еды</h2>
+          <p className="text-[11px] text-muted">
+            {aiLoading
+              ? 'Проверяю сохранённый ключ...'
+              : aiStatus?.has_key
+                ? `Ключ сохранён: ${AI_PROVIDER_LABELS[aiStatus.provider]}`
+                : 'Ключ пока не сохранён'}
+          </p>
+        </div>
+        <label className="block text-xs text-muted">
+          Сервис ИИ
+          <select
+            className="field mt-1"
+            value={aiProvider}
+            onChange={(e) => setAiProvider(e.target.value as AiProvider)}
+          >
+            <option value="gemini">Google Gemini</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic (Claude)</option>
+          </select>
+        </label>
+        <label className="block text-xs text-muted">
+          {aiStatus?.has_key ? 'Новый API-ключ (чтобы заменить)' : 'API-ключ'}
+          <input
+            className="field mt-1"
+            type="password"
+            autoComplete="off"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder={aiStatus?.has_key ? 'Оставь пустым, если не меняешь' : 'Вставь ключ'}
+            value={aiApiKey}
+            onChange={(e) => setAiApiKey(e.target.value)}
+          />
+        </label>
+        <p className="text-[11px] text-muted">
+          Ключ хранится в твоей базе Supabase, после сохранения не показывается и используется только серверной функцией ИИ.
+        </p>
+        <button
+          type="button"
+          className="btn-primary w-full"
+          disabled={aiSaving || aiLoading || !aiApiKey.trim()}
+          onClick={() => void saveAiKey()}
+        >
+          {aiSaving ? 'Сохраняю...' : 'Сохранить ключ ИИ'}
+        </button>
+        {aiStatus?.has_key && (
+          <button
+            type="button"
+            className="btn-secondary w-full text-danger border-danger/40"
+            disabled={aiSaving}
+            onClick={() => void removeAiKey()}
+          >
+            Удалить ключ ИИ
+          </button>
+        )}
       </section>
 
       {/* Справочник упражнений */}

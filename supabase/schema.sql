@@ -305,3 +305,81 @@ update public.profiles p
      order by user_id, log_date desc
   ) w
  where p.user_id = w.user_id;
+
+-- Настройки ИИ пользователя (ключ хранится только в базе; доступ через security definer функции).
+create table if not exists public.ai_settings (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  provider text not null default 'gemini' check (provider in ('gemini', 'openai', 'anthropic')),
+  api_key text not null check (char_length(api_key) between 8 and 500),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.ai_settings enable row level security;
+revoke all on table public.ai_settings from public, anon, authenticated;
+grant select, insert, update, delete on table public.ai_settings to service_role;
+
+create or replace function public.save_ai_settings(
+  p_provider text,
+  p_api_key text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_provider text := lower(trim(coalesce(p_provider, 'gemini')));
+  v_key text := trim(coalesce(p_api_key, ''));
+begin
+  if v_user is null then
+    raise exception 'Требуется авторизация.' using errcode = '28000';
+  end if;
+  if v_provider not in ('gemini', 'openai', 'anthropic') then
+    raise exception 'Неизвестный ИИ-сервис.' using errcode = '22023';
+  end if;
+  if char_length(v_key) < 8 or char_length(v_key) > 500 then
+    raise exception 'Некорректная длина API-ключа.' using errcode = '22023';
+  end if;
+
+  insert into public.ai_settings (user_id, provider, api_key, updated_at)
+  values (v_user, v_provider, v_key, now())
+  on conflict (user_id) do update
+    set provider = excluded.provider,
+        api_key = excluded.api_key,
+        updated_at = now();
+end;
+$$;
+
+create or replace function public.get_ai_settings_status()
+returns table (provider text, has_key boolean, updated_at timestamptz)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select s.provider, true as has_key, s.updated_at
+  from public.ai_settings s
+  where s.user_id = auth.uid();
+$$;
+
+create or replace function public.delete_ai_settings()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'Требуется авторизация.' using errcode = '28000';
+  end if;
+  delete from public.ai_settings where user_id = auth.uid();
+end;
+$$;
+
+revoke all on function public.save_ai_settings(text, text) from public, anon;
+revoke all on function public.get_ai_settings_status() from public, anon;
+revoke all on function public.delete_ai_settings() from public, anon;
+grant execute on function public.save_ai_settings(text, text) to authenticated;
+grant execute on function public.get_ai_settings_status() to authenticated;
+grant execute on function public.delete_ai_settings() to authenticated;

@@ -66,7 +66,7 @@ select {
 }
 
 .pt-safe {
-  padding-top: env(safe-area-inset-top, 0px);
+  padding-top: max(1rem, env(safe-area-inset-top, 0px));
 }
 
 .pb-safe {

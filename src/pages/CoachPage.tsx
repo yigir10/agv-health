@@ -1,11 +1,16 @@
-import { Send, Trash2 } from 'lucide-react';
+import { Brain, Send, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
+import { formatRuDate } from '../lib/dates';
 import {
+  addMemory,
   askCoach,
   clearCoachMessages,
+  deleteMemory,
   loadCoachMessages,
+  loadMemories,
+  type CoachMemory,
   type CoachMessage,
 } from '../lib/coach';
 
@@ -16,9 +21,18 @@ const SUGGESTIONS = [
   'Что съесть до и после тренировки?',
 ];
 
+function sizeKb(parts: string[]): string {
+  const bytes = new Blob(parts).size;
+  return `${(bytes / 1024).toFixed(1)} КБ`;
+}
+
 export function CoachPage() {
   const { user, showToast } = useApp();
   const [messages, setMessages] = useState<CoachMessage[]>([]);
+  const [memories, setMemories] = useState<CoachMemory[]>([]);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [newFact, setNewFact] = useState('');
+  const [savingFact, setSavingFact] = useState(false);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
@@ -35,9 +49,21 @@ export function CoachPage() {
     }
   }, [showToast]);
 
+  const loadAllMemories = useCallback(async () => {
+    try {
+      const rows = await loadMemories();
+      setMemories(rows);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Не удалось загрузить память', 'error');
+    }
+  }, [showToast]);
+
   useEffect(() => {
-    if (user) void loadMessages();
-  }, [user, loadMessages]);
+    if (user) {
+      void loadMessages();
+      void loadAllMemories();
+    }
+  }, [user, loadMessages, loadAllMemories]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' });
@@ -59,6 +85,7 @@ export function CoachPage() {
     try {
       await askCoach(text);
       await loadMessages();
+      await loadAllMemories();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Не удалось получить ответ', 'error');
       await loadMessages();
@@ -68,7 +95,7 @@ export function CoachPage() {
   };
 
   const clearChat = async () => {
-    if (!window.confirm('Очистить весь чат с коучем?')) return;
+    if (!window.confirm('Очистить весь чат с кочем?')) return;
     try {
       await clearCoachMessages();
       setMessages([]);
@@ -78,94 +105,234 @@ export function CoachPage() {
     }
   };
 
+  const submitFact = async () => {
+    const text = newFact.trim();
+    if (!text || savingFact) return;
+    setSavingFact(true);
+    try {
+      await addMemory(text);
+      setNewFact('');
+      await loadAllMemories();
+      showToast('Факт добавлен', 'ok');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Не удалось добавить факт', 'error');
+    } finally {
+      setSavingFact(false);
+    }
+  };
+
+  const removeFact = async (id: string) => {
+    try {
+      await deleteMemory(id);
+      await loadAllMemories();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Не удалось удалить факт', 'error');
+    }
+  };
+
+  const userCount = messages.filter((m) => m.role === 'user').length;
+  const assistantCount = messages.length - userCount;
+  const tokenSum = messages.reduce((acc, m) => acc + (m.tokens ?? 0), 0);
+  const tokenCounted = messages.filter((m) => m.role === 'assistant' && (m.tokens ?? 0) > 0);
+  const tokenAvg = tokenCounted.length
+    ? Math.round(tokenCounted.reduce((acc, m) => acc + (m.tokens ?? 0), 0) / tokenCounted.length)
+    : 0;
+  const firstDate = messages.length > 0 ? formatRuDate(messages[0].created_at.slice(0, 10)) : 'Пока нет сообщений';
+
   return (
     <div className="max-w-lg mx-auto w-full px-4 pt-4 pt-safe" style={{ height: 'calc(100dvh - 4rem)' }}>
       <div className="flex flex-col h-full min-h-0">
         <header className="flex items-center justify-between gap-2 pb-2">
           <div className="min-w-0">
-            <h1 className="text-2xl font-bold">Коуч</h1>
+            <h1 className="text-2xl font-bold">Коч</h1>
             <p className="text-[11px] text-muted">
               ИИ-тренер видит твой вес, еду, тренировки и расписание
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void clearChat()}
-            disabled={sending || messages.length === 0}
-            className="w-11 h-11 shrink-0 rounded-xl bg-surface border border-border flex items-center justify-center text-muted disabled:opacity-40"
-            aria-label="Очистить чат"
-          >
-            <Trash2 className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPanelOpen((v) => !v)}
+              className="w-11 h-11 shrink-0 rounded-xl bg-surface border border-border flex items-center justify-center text-muted disabled:opacity-40"
+              aria-label="Память и статистика"
+            >
+              <Brain className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void clearChat()}
+              disabled={sending || messages.length === 0}
+              className="w-11 h-11 shrink-0 rounded-xl bg-surface border border-border flex items-center justify-center text-muted disabled:opacity-40"
+              aria-label="Очистить чат"
+            >
+              <Trash2 className="w-5 h-5" />
+            </button>
+          </div>
         </header>
 
         <SyncBanner />
 
-        <div className="flex-1 overflow-y-auto space-y-3 py-3">
-          {loading ? (
-            <div className="text-center text-sm text-muted py-8">Загружаю чат...</div>
-          ) : messages.length === 0 ? (
-            <div className="space-y-3">
-              <div className="card text-sm text-muted">
-                Привет! Я твой ИИ-коуч. Спроси о тренировках, питании или весе — я вижу твои данные в AGV HEALTH и помню прошлые сообщения.
+        {panelOpen ? (
+          <div className="flex-1 overflow-y-auto py-3 space-y-3">
+            <div className="card space-y-1.5">
+              <h2 className="text-sm font-semibold">Статистика чата</h2>
+              <div className="flex justify-between text-sm">
+                <span className="text-muted">Всего сообщений</span>
+                <span className="tabular-nums">{messages.length}</span>
               </div>
-              <div className="space-y-2">
-                {SUGGESTIONS.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    className="w-full text-left bg-surface-2 border border-border rounded-xl px-3.5 py-3 text-sm"
-                    onClick={() => void send(s)}
-                  >
-                    {s}
-                  </button>
-                ))}
+              <div className="flex justify-between text-sm">
+                <span className="text-muted">Твоих</span>
+                <span className="tabular-nums">{userCount}</span>
               </div>
-            </div>
-          ) : (
-            messages.map((m) => (
-              <div key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                <div
-                  className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words ${
-                    m.role === 'user'
-                      ? 'bg-accent text-accent-fg'
-                      : 'bg-surface border border-border text-text'
-                  }`}
-                >
-                  {m.content}
-                </div>
+              <div className="flex justify-between text-sm">
+                <span className="text-muted">Сообщений коча</span>
+                <span className="tabular-nums">{assistantCount}</span>
               </div>
-            ))
-          )}
-          {sending && (
-            <div className="flex justify-start">
-              <div className="rounded-2xl px-3.5 py-2.5 text-sm bg-surface border border-border text-muted">
-                Думаю...
+              <div className="flex justify-between text-sm">
+                <span className="text-muted">Объём текста</span>
+                <span className="tabular-nums">{sizeKb(messages.map((m) => m.content))}</span>
+              </div>
+              <div className="flex justify-between text-sm">
+                <span className="text-muted">Токенов всего</span>
+                <span className="tabular-nums">{tokenSum}</span>
+              </div>
+              <div className="flex justify-between text-sm">
+                <span className="text-muted">Токенов в среднем на ответ</span>
+                <span className="tabular-nums">{tokenAvg}</span>
+              </div>
+              <div className="flex justify-between text-sm">
+                <span className="text-muted">Первое сообщение</span>
+                <span className="tabular-nums">{firstDate}</span>
               </div>
             </div>
-          )}
-          <div ref={bottomRef} />
-        </div>
 
-        <div className="pt-2 pb-2 border-t border-border flex items-end gap-2">
-          <textarea
-            className="field flex-1 resize-none py-2.5 max-h-28 min-h-[46px]"
-            rows={1}
-            placeholder="Напиши вопрос коучу..."
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            disabled={sending}
-          />
-          <button
-            type="button"
-            className="btn-primary shrink-0 w-[46px] px-0"
-            disabled={sending || !input.trim()}
-            onClick={() => void send()}
-            aria-label="Отправить"
-          >
-            <Send className="w-5 h-5" />
-          </button>
-        </div>
+            <div className="card space-y-2">
+              <h2 className="text-sm font-semibold">Память</h2>
+              <p className="text-xs text-muted">
+                {memories.length} из 50 · {sizeKb(memories.map((m) => m.content))}
+              </p>
+              {memories.length === 0 ? (
+                <p className="text-sm text-muted">
+                  Коч пока ничего о тебе не запомнил. Он сам запоминает важное из разговоров — цели,
+                  травмы, любимые продукты, распорядок.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {memories.map((m) => (
+                    <li
+                      key={m.id}
+                      className="flex items-start gap-2 bg-surface-2 border border-border rounded-xl px-3 py-2"
+                    >
+                      <span className="flex-1 text-sm break-words">{m.content}</span>
+                      <button
+                        type="button"
+                        onClick={() => void removeFact(m.id)}
+                        className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center text-muted"
+                        aria-label="Удалить факт"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  className="field flex-1"
+                  maxLength={300}
+                  placeholder="Новый факт..."
+                  value={newFact}
+                  onChange={(e) => setNewFact(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn-primary shrink-0 px-3 py-2"
+                  disabled={savingFact || !newFact.trim()}
+                  onClick={() => void submitFact()}
+                >
+                  Добавить
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="btn-primary w-full"
+              onClick={() => setPanelOpen(false)}
+            >
+              Назад к чату
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="flex-1 overflow-y-auto space-y-3 py-3">
+              {loading ? (
+                <div className="text-center text-sm text-muted py-8">Загружаю чат...</div>
+              ) : messages.length === 0 ? (
+                <div className="space-y-3">
+                  <div className="card text-sm text-muted">
+                    Привет! Я твой ИИ-коч. Спроси о тренировках, питании или весе — я вижу твои данные в AGV HEALTH и помню прошлые сообщения.
+                  </div>
+                  <div className="space-y-2">
+                    {SUGGESTIONS.map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        className="w-full text-left bg-surface-2 border border-border rounded-xl px-3.5 py-3 text-sm"
+                        onClick={() => void send(s)}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                messages.map((m) => (
+                  <div key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                    <div
+                      className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words ${
+                        m.role === 'user'
+                          ? 'bg-accent text-accent-fg'
+                          : 'bg-surface border border-border text-text'
+                      }`}
+                    >
+                      {m.content}
+                    </div>
+                  </div>
+                ))
+              )}
+              {sending && (
+                <div className="flex justify-start">
+                  <div className="rounded-2xl px-3.5 py-2.5 text-sm bg-surface border border-border text-muted">
+                    Думаю...
+                  </div>
+                </div>
+              )}
+              <div ref={bottomRef} />
+            </div>
+
+            <div className="pt-2 pb-2 border-t border-border flex items-end gap-2">
+              <textarea
+                className="field flex-1 resize-none py-2.5 max-h-28 min-h-[46px]"
+                rows={1}
+                placeholder="Напиши вопрос кочу..."
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                disabled={sending}
+              />
+              <button
+                type="button"
+                className="btn-primary shrink-0 w-[46px] px-0"
+                disabled={sending || !input.trim()}
+                onClick={() => void send()}
+                aria-label="Отправить"
+              >
+                <Send className="w-5 h-5" />
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

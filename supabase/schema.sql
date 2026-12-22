@@ -495,3 +495,20 @@ grant select, insert, delete on table public.coach_messages to service_role;
 drop policy if exists "coach_messages_own" on public.coach_messages;
 create policy "coach_messages_own" on public.coach_messages
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Память коуча (факты о пользователе) и токены сообщений.
+create table if not exists public.coach_memories (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  content text not null check (char_length(content) between 1 and 300),
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_coach_memories_user on public.coach_memories(user_id, created_at);
+alter table public.coach_memories enable row level security;
+revoke all on table public.coach_memories from public, anon;
+grant select, insert, delete on table public.coach_memories to authenticated;
+grant select, insert, delete on table public.coach_memories to service_role;
+drop policy if exists "coach_memories_own" on public.coach_memories;
+create policy "coach_memories_own" on public.coach_memories
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+alter table public.coach_messages add column if not exists tokens integer not null default 0;

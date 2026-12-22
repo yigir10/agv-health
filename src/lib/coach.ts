@@ -8,6 +8,14 @@ export interface CoachMessage {
   role: CoachRole;
   content: string;
   created_at: string;
+  tokens?: number;
+}
+
+export interface CoachMemory {
+  id: string;
+  user_id: string;
+  content: string;
+  created_at: string;
 }
 
 export async function loadCoachMessages(): Promise<CoachMessage[]> {
@@ -30,14 +38,51 @@ export async function clearCoachMessages(): Promise<void> {
   if (error) throw new Error(error.message || 'Не удалось очистить чат.');
 }
 
+export async function loadMemories(): Promise<CoachMemory[]> {
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) throw new Error('Требуется авторизация.');
+  const { data, error } = await supabase
+    .from('coach_memories')
+    .select('*')
+    .eq('user_id', userData.user.id)
+    .order('created_at', { ascending: true })
+    .limit(50);
+  if (error) throw new Error(error.message || 'Не удалось загрузить память.');
+  return (data ?? []) as CoachMemory[];
+}
+
+export async function addMemory(content: string): Promise<void> {
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) throw new Error('Требуется авторизация.');
+  const item = content.trim().slice(0, 300);
+  if (!item) throw new Error('Введи факт для памяти.');
+  const { error } = await supabase.from('coach_memories').insert({
+    user_id: userData.user.id,
+    content: item,
+  });
+  if (error) throw new Error(error.message || 'Не удалось добавить факт.');
+}
+
+export async function deleteMemory(id: string): Promise<void> {
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) throw new Error('Требуется авторизация.');
+  const { error } = await supabase
+    .from('coach_memories')
+    .delete()
+    .eq('id', id)
+    .eq('user_id', userData.user.id);
+  if (error) throw new Error(error.message || 'Не удалось удалить факт.');
+}
+
 export async function askCoach(message: string): Promise<string> {
   const { data, error } = await supabase.functions.invoke<{
     reply?: string;
     error?: string;
+    tokens?: number;
   }>('ai-coach', { body: { message } });
 
   if (error) {
-    let msg = error.message || 'Ошибка при обращении к ИИ-коучу.';
+    let msg = error.message || 'Ошибка при обращении к ИИ-кочу.';
     try {
       const ctx = (error as unknown as { context?: Response }).context;
       if (ctx && typeof ctx.json === 'function') {
@@ -52,6 +97,6 @@ export async function askCoach(message: string): Promise<string> {
   }
   if (data?.error) throw new Error(data.error);
   const reply = data?.reply?.trim();
-  if (!reply) throw new Error('ИИ-коуч не вернул ответ. Попробуй ещё раз.');
+  if (!reply) throw new Error('ИИ-коч не вернул ответ. Попробуй ещё раз.');
   return reply;
 }

@@ -11,7 +11,7 @@ const ITEMS: Array<{ id: AppTab; label: string; icon: typeof Home }> = [
   { id: 'gym', label: 'Зал', icon: Dumbbell },
   { id: 'food', label: 'Еда', icon: Utensils },
   { id: 'progress', label: 'Прогресс', icon: LineChart },
-  { id: 'coach', label: 'Коуч', icon: Sparkles },
+  { id: 'coach', label: 'Коч', icon: Sparkles },
 ];
 
 export function BottomNav({ activeTab, onChange }: BottomNavProps) {

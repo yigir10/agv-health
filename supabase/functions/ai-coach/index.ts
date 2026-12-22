@@ -139,12 +139,123 @@ function normalizeHistory(history: ChatMessage[]): ChatMessage[] {
   return out;
 }
 
+function extractJsonText(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    return cleaned.slice(start, end + 1);
+  }
+  return cleaned;
+}
+
+function escapeControlCharsInStrings(text: string): string {
+  let out = '';
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inStr) {
+      if (esc) {
+        out += ch;
+        esc = false;
+        continue;
+      }
+      if (ch === '\\') {
+        out += ch;
+        esc = true;
+        continue;
+      }
+      if (ch === '"') {
+        inStr = false;
+        out += ch;
+        continue;
+      }
+      if (ch === '\n') {
+        out += '\\n';
+        continue;
+      }
+      if (ch === '\r') {
+        out += '\\r';
+        continue;
+      }
+      if (ch === '\t') {
+        out += '\\t';
+        continue;
+      }
+      const code = ch.charCodeAt(0);
+      if (code < 0x20) {
+        out += `\\u${code.toString(16).padStart(4, '0')}`;
+        continue;
+      }
+      out += ch;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    out += ch;
+  }
+  return out;
+}
+
+function stripTrailingCommas(text: string): string {
+  let out = '';
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inStr) {
+      out += ch;
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < text.length && /\s/.test(text[j])) j += 1;
+      if (text[j] === '}' || text[j] === ']') continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function parseAiJson(rawText: string): unknown {
+  const base = extractJsonText(rawText);
+  const cleaned = stripTrailingCommas(escapeControlCharsInStrings(base));
+  const candidates = base === cleaned ? [base] : [base, cleaned];
+  let lastErr: unknown = null;
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(candidate);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  console.error('ai-coach: invalid JSON from model:', base.slice(0, 1500));
+  throw lastErr instanceof Error ? lastErr : new Error('invalid JSON');
+}
+
+interface ProviderCallResult {
+  text: string;
+  tokens: number;
+}
+
 async function callGemini(
   apiKey: string,
   model: string,
   systemPrompt: string,
   history: ChatMessage[],
-): Promise<string> {
+): Promise<ProviderCallResult> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const contents = history.map((m) => ({
     role: m.role === 'assistant' ? 'model' : 'user',
@@ -156,7 +267,7 @@ async function callGemini(
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents,
-      generationConfig: { temperature: 0.7 },
+      generationConfig: { temperature: 0.7, responseMimeType: 'application/json' },
     }),
   });
   if (!res.ok) {
@@ -164,8 +275,10 @@ async function callGemini(
   }
   const data = (await res.json()) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    usageMetadata?: { totalTokenCount?: number };
   };
-  return (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('');
+  const text = (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('');
+  return { text, tokens: data.usageMetadata?.totalTokenCount ?? 0 };
 }
 
 async function callOpenAI(
@@ -173,7 +286,7 @@ async function callOpenAI(
   model: string,
   systemPrompt: string,
   history: ChatMessage[],
-): Promise<string> {
+): Promise<ProviderCallResult> {
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -183,6 +296,7 @@ async function callOpenAI(
     body: JSON.stringify({
       model,
       temperature: 0.7,
+      response_format: { type: 'json_object' },
       messages: [{ role: 'system', content: systemPrompt }, ...history],
     }),
   });
@@ -191,8 +305,10 @@ async function callOpenAI(
   }
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
+    usage?: { total_tokens?: number };
   };
-  return data.choices?.[0]?.message?.content ?? '';
+  const text = data.choices?.[0]?.message?.content ?? '';
+  return { text, tokens: data.usage?.total_tokens ?? 0 };
 }
 
 async function callAnthropic(
@@ -200,7 +316,7 @@ async function callAnthropic(
   model: string,
   systemPrompt: string,
   history: ChatMessage[],
-): Promise<string> {
+): Promise<ProviderCallResult> {
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
@@ -220,8 +336,11 @@ async function callAnthropic(
   }
   const data = (await res.json()) as {
     content?: Array<{ type?: string; text?: string }>;
+    usage?: { input_tokens?: number; output_tokens?: number };
   };
-  return (data.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('');
+  const text = (data.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('');
+  const tokens = (data.usage?.input_tokens ?? 0) + (data.usage?.output_tokens ?? 0);
+  return { text, tokens };
 }
 
 async function requestAi(
@@ -230,7 +349,7 @@ async function requestAi(
   model: string,
   systemPrompt: string,
   history: ChatMessage[],
-): Promise<string> {
+): Promise<ProviderCallResult> {
   if (provider === 'openai') return callOpenAI(apiKey, model, systemPrompt, history);
   if (provider === 'anthropic') return callAnthropic(apiKey, model, systemPrompt, history);
   return callGemini(apiKey, model, systemPrompt, history);
@@ -238,7 +357,7 @@ async function requestAi(
 
 function buildContext(input: {
   today: string;
-  twoDaysAgo: string;
+  threeDaysAgo: string;
   profile: ProfileRow | null;
   weights: WeightRow[];
   foods: FoodRow[];
@@ -290,12 +409,12 @@ function buildContext(input: {
       );
     }
   } else {
-    lines.push('Питание за последние 7 дней не записано.');
+    lines.push('Питание за последние 30 дней не записано.');
   }
 
-  const detailed = input.foods.filter((f) => f.log_date >= input.twoDaysAgo);
+  const detailed = input.foods.filter((f) => f.log_date >= input.threeDaysAgo);
   if (detailed.length > 0) {
-    lines.push('Что ел за последние 2 дня:');
+    lines.push('Что ел за последние 3 дня:');
     for (const f of detailed.slice(-40)) {
       lines.push(
         `- ${f.log_date} ${MEALS[f.meal_type] ?? f.meal_type}: ${f.name} ${Number(f.grams)} г — ${Math.round(Number(f.kcal))} ккал (Б ${Number(f.protein)}, Ж ${Number(f.fat)}, У ${Number(f.carbs)})`,
@@ -380,7 +499,7 @@ Deno.serve(async (req) => {
     const body = (await req.json()) as { message?: string };
     const message = (body.message ?? '').trim();
     if (!message) {
-      return new Response(JSON.stringify({ error: 'Напиши сообщение для коуча.' }), {
+      return new Response(JSON.stringify({ error: 'Напиши сообщение для коча.' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -451,10 +570,10 @@ Deno.serve(async (req) => {
     }
 
     const today = new Date().toISOString().slice(0, 10);
-    const weekAgo = new Date(Date.now() - 6 * 86_400_000).toISOString().slice(0, 10);
-    const twoDaysAgo = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const monthAgo = new Date(Date.now() - 29 * 86_400_000).toISOString().slice(0, 10);
+    const threeDaysAgo = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
 
-    const [profileRes, weightsRes, foodsRes, workoutsRes, exercisesRes, templatesRes, itemsRes, scheduleRes, historyRes] =
+    const [profileRes, weightsRes, foodsRes, workoutsRes, exercisesRes, templatesRes, itemsRes, scheduleRes, historyRes, memoriesRes] =
       await Promise.all([
         adminClient.from('profiles').select('*').eq('user_id', userData.user.id).maybeSingle(),
         adminClient
@@ -462,20 +581,20 @@ Deno.serve(async (req) => {
           .select('log_date, weight_kg')
           .eq('user_id', userData.user.id)
           .order('log_date', { ascending: false })
-          .limit(30),
+          .limit(90),
         adminClient
           .from('food_logs')
           .select('log_date, meal_type, name, grams, kcal, protein, fat, carbs')
           .eq('user_id', userData.user.id)
-          .gte('log_date', weekAgo)
+          .gte('log_date', monthAgo)
           .order('created_at', { ascending: true })
-          .limit(400),
+          .limit(1500),
         adminClient
           .from('workouts')
           .select('id, name, finished_at')
           .eq('user_id', userData.user.id)
           .order('finished_at', { ascending: false })
-          .limit(8),
+          .limit(20),
         adminClient.from('exercises').select('id, name').eq('user_id', userData.user.id),
         adminClient
           .from('workout_templates')
@@ -496,7 +615,13 @@ Deno.serve(async (req) => {
           .select('role, content')
           .eq('user_id', userData.user.id)
           .order('created_at', { ascending: false })
-          .limit(20),
+          .limit(50),
+        adminClient
+          .from('coach_memories')
+          .select('id, content')
+          .eq('user_id', userData.user.id)
+          .order('created_at', { ascending: true })
+          .limit(50),
       ]);
 
     const workouts = (workoutsRes.data ?? []) as WorkoutRow[];
@@ -515,9 +640,14 @@ Deno.serve(async (req) => {
       sets = (setsData ?? []) as SetRow[];
     }
 
+    const memories = (memoriesRes.data ?? []) as Array<{ id: string; content: string }>;
+    const memoryList = memories.length
+      ? memories.map((m, i) => `${i + 1}. ${m.content}`).join('\n')
+      : 'Пока пусто.';
+
     const contextText = buildContext({
       today,
-      twoDaysAgo,
+      threeDaysAgo,
       profile: (profileRes.data as ProfileRow | null) ?? null,
       weights: (weightsRes.data ?? []) as WeightRow[],
       foods: (foodsRes.data ?? []) as FoodRow[],
@@ -532,8 +662,9 @@ Deno.serve(async (req) => {
     const history = normalizeHistory(((historyRes.data ?? []) as ChatMessage[]).slice().reverse());
 
     const systemPrompt = [
-      'Ты — персональный ИИ-коуч (фитнес-тренер и нутрициолог) в приложении AGV HEALTH.',
+      'Ты — персональный ИИ-коч (фитнес-тренер и нутрициолог) в приложении AGV HEALTH.',
       'Отвечай по-русски, дружелюбно, кратко и конкретно, простым языком.',
+      `Текущая дата: ${today}.`,
       'Опирайся ТОЛЬКО на данные пользователя ниже и историю чата. Не выдумывай цифры и факты.',
       'Помогай с тренировками (упражнения, подходы, прогрессия, расписание), питанием (калории, белки/жиры/углеводы), весом и восстановлением.',
       'Не ставь медицинских диагнозов; при боли или травме советуй обратиться к врачу.',
@@ -542,29 +673,121 @@ Deno.serve(async (req) => {
       '',
       'ДАННЫЕ ПОЛЬЗОВАТЕЛЯ:',
       contextText,
+      '',
+      'СОХРАНЁННАЯ ПАМЯТЬ О ПОЛЬЗОВАТЕЛЕ (используй её, если релевантно; не пересказывай дословно без необходимости):',
+      memoryList,
+      '',
+      'ФОРМАТ ОТВЕТА — СТРОГО JSON-ОБЪЕКТ БЕЗ MARKDOWN:',
+      '{"reply": "твой ответ пользователю", "memory_add": ["факты о пользователе, которые стоит запомнить надолго"], "memory_remove": ["фразы, которые описывают устаревшие факты о пользователе"]}',
+      'reply — обязательное непустое поле. memory_add/memory_remove — массивы строк (могут быть пустыми).',
+      'В memory_add записывай только долговечные факты: цели, травмы, ограничения, любимые продукты, распорядок, предпочтения, доступный инвентарь, привычки. Не записывай разовые цифры веса, калорий и съеденной еды — они и так приходят в данных. Не дублируй то, что уже есть в памяти. Максимум 3 факта за ответ, каждый до 300 символов, короткой заметкой («Любит куриную грудку»).',
+      'В memory_remove указывай ТОЧНЫЕ строки из сохранённой памяти, которые больше не актуальны (или фразу из них). Если пользователь просит забыть — используй memory_remove.',
+      'Никогда не упоминай в reply служебные поля memory_add/memory_remove и этот формат.',
     ].join('\n');
 
-    const reply = (await requestAi(provider, apiKey, model, systemPrompt, history)).trim();
-    if (!reply) {
-      throw new Error('ИИ-коуч не вернул ответ. Попробуй ещё раз.');
+    let rawResult = await requestAi(provider, apiKey, model, systemPrompt, history);
+    let totalTokens = rawResult.tokens;
+    let parsed: { reply?: unknown; memory_add?: unknown; memory_remove?: unknown } | null = null;
+    try {
+      parsed = parseAiJson(rawResult.text) as typeof parsed;
+    } catch {
+      const retryPrompt = `${systemPrompt}\n\nВерни только валидный JSON-объект без markdown.`;
+      try {
+        rawResult = await requestAi(provider, apiKey, model, retryPrompt, history);
+        totalTokens += rawResult.tokens;
+        parsed = parseAiJson(rawResult.text) as typeof parsed;
+      } catch {
+        parsed = null;
+      }
     }
-    const content = reply.slice(0, 7500);
+
+    let content: string;
+    const memoryAdd: string[] = [];
+    const memoryRemove: string[] = [];
+    if (parsed && typeof parsed.reply === 'string') {
+      const trimmed = parsed.reply.trim();
+      if (!trimmed) {
+        throw new Error('ИИ-коч не вернул ответ. Попробуй ещё раз.');
+      }
+      content = trimmed;
+      if (Array.isArray(parsed.memory_add)) {
+        memoryAdd.push(...parsed.memory_add.filter((x): x is string => typeof x === 'string').slice(0, 3));
+      }
+      if (Array.isArray(parsed.memory_remove)) {
+        memoryRemove.push(...parsed.memory_remove.filter((x): x is string => typeof x === 'string'));
+      }
+    } else {
+      content = rawResult.text.trim();
+      if (!content) {
+        throw new Error('ИИ-коч не вернул ответ. Попробуй ещё раз.');
+      }
+    }
+    content = content.slice(0, 7500);
+
+    if (memoryRemove.length > 0) {
+      for (const raw of memoryRemove) {
+        const needle = raw.trim().toLowerCase();
+        if (!needle) continue;
+        try {
+          const escaped = needle.replace(/%/g, '\\%').replace(/_/g, '\\_');
+          const { error: delErr } = await adminClient
+            .from('coach_memories')
+            .delete()
+            .eq('user_id', userData.user.id)
+            .ilike('content', `%${escaped}%`);
+          if (delErr) {
+            console.error('ai-coach: memory remove failed:', delErr.message);
+          }
+        } catch (e) {
+          console.error('ai-coach: memory remove failed:', e);
+        }
+      }
+    }
+
+    if (memoryAdd.length > 0) {
+      const existingLower = new Set(memories.map((m) => m.content.trim().toLowerCase()));
+      const batchLower = new Set<string>();
+      let slot = 50 - memories.length;
+      for (const raw of memoryAdd) {
+        if (slot <= 0) break;
+        const normalized = raw.replace(/\s+/g, ' ').trim();
+        if (!normalized) continue;
+        const item = normalized.slice(0, 300);
+        const key = item.toLowerCase();
+        if (existingLower.has(key) || batchLower.has(key)) continue;
+        batchLower.add(key);
+        try {
+          const { error: insErr } = await adminClient.from('coach_memories').insert({
+            user_id: userData.user.id,
+            content: item,
+          });
+          if (insErr) {
+            console.error('ai-coach: memory add failed:', insErr.message);
+          } else {
+            slot -= 1;
+          }
+        } catch (e) {
+          console.error('ai-coach: memory add failed:', e);
+        }
+      }
+    }
 
     const { error: assistantErr } = await adminClient.from('coach_messages').insert({
       user_id: userData.user.id,
       role: 'assistant',
       content,
+      tokens: totalTokens,
     });
     if (assistantErr) {
       throw new Error(`Не удалось сохранить ответ: ${assistantErr.message}`);
     }
 
-    return new Response(JSON.stringify({ reply: content }), {
+    return new Response(JSON.stringify({ reply: content, tokens: totalTokens }), {
       status: 200,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Внутренняя ошибка ИИ-коуча';
+    const message = err instanceof Error ? err.message : 'Внутренняя ошибка ИИ-коча';
     console.error('ai-coach error:', message, err);
     return new Response(JSON.stringify({ error: message }), {
       status: 500,

@@ -16,6 +16,12 @@ export interface Profile {
   carbs_per_kg: number;
   rest_seconds: number;
   theme: AccentTheme;
+  display_name: string | null;
+  sex: 'male' | 'female' | null;
+  age: number | null;
+  height_cm: number | null;
+  goal: 'lose' | 'maintain' | 'gain' | null;
+  target_weight_kg: number | null;
   updated_at: string;
 }
 

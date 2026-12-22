@@ -512,3 +512,11 @@ drop policy if exists "coach_memories_own" on public.coach_memories;
 create policy "coach_memories_own" on public.coach_memories
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 alter table public.coach_messages add column if not exists tokens integer not null default 0;
+
+-- 10. Личные данные профиля (миграция, идемпотентно)
+alter table public.profiles add column if not exists display_name text;
+alter table public.profiles add column if not exists sex text;
+alter table public.profiles add column if not exists age integer;
+alter table public.profiles add column if not exists height_cm numeric(5,1);
+alter table public.profiles add column if not exists goal text;
+alter table public.profiles add column if not exists target_weight_kg numeric(5,2);

@@ -40,6 +40,26 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const [carbsPerKg, setCarbsPerKg] = useState(String(profile?.carbs_per_kg ?? 3));
   const [saving, setSaving] = useState(false);
 
+  const [name, setName] = useState(profile?.display_name ?? '');
+  const [sex, setSex] = useState<'male' | 'female' | ''>(profile?.sex ?? '');
+  const [age, setAge] = useState(profile?.age != null ? String(profile.age) : '');
+  const [height, setHeight] = useState(profile?.height_cm != null ? String(profile.height_cm) : '');
+  const [goal, setGoal] = useState<'lose' | 'maintain' | 'gain' | ''>(profile?.goal ?? '');
+  const [targetWeight, setTargetWeight] = useState(
+    profile?.target_weight_kg != null ? String(profile.target_weight_kg) : '',
+  );
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  useEffect(() => {
+    if (!profile) return;
+    setName(profile.display_name ?? '');
+    setSex(profile.sex ?? '');
+    setAge(profile.age != null ? String(profile.age) : '');
+    setHeight(profile.height_cm != null ? String(profile.height_cm) : '');
+    setGoal(profile.goal ?? '');
+    setTargetWeight(profile.target_weight_kg != null ? String(profile.target_weight_kg) : '');
+  }, [profile?.updated_at]);
+
   const proteinGoal = profile?.protein_goal ?? 150;
   const carbsGoal = profile?.carbs_goal ?? 240;
 
@@ -123,6 +143,23 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     }
   };
 
+  const saveProfile = async () => {
+    setSavingProfile(true);
+    const ageNum = age.trim() === '' ? null : Math.max(10, Math.min(120, Math.round(parseNum(age))));
+    const heightNum = height.trim() === '' ? null : Math.max(80, Math.min(250, round1(parseNum(height))));
+    const targetNum = targetWeight.trim() === '' ? null : Math.max(20, Math.min(350, round1(parseNum(targetWeight))));
+    const ok = await updateProfile({
+      display_name: name.trim().slice(0, 60) || null,
+      sex: sex === '' ? null : sex,
+      age: ageNum,
+      height_cm: heightNum,
+      goal: goal === '' ? null : goal,
+      target_weight_kg: targetNum,
+    });
+    setSavingProfile(false);
+    if (ok) showToast('Профиль сохранён', 'ok');
+  };
+
   const saveGoals = async () => {
     setSaving(true);
     const ok = await updateProfile({
@@ -182,6 +219,122 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         </button>
         <h1 className="text-xl font-bold">Настройки</h1>
       </header>
+
+      {/* Профиль */}
+      <section className="card space-y-3">
+        <h2 className="text-sm font-semibold">Профиль</h2>
+        <label className="text-xs text-muted">
+          Email (из аккаунта)
+          <div className="field opacity-70 flex items-center mt-1">{user?.email ?? '—'}</div>
+        </label>
+        <label className="text-xs text-muted">
+          Имя
+          <input
+            className="field mt-1"
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Например, Алексей"
+            maxLength={60}
+            autoComplete="name"
+          />
+        </label>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="text-xs text-muted">
+            Возраст
+            <input
+              className="field tabular-nums mt-1"
+              inputMode="numeric"
+              value={age}
+              placeholder="30"
+              onChange={(e) => setAge(e.target.value)}
+            />
+          </label>
+          <label className="text-xs text-muted">
+            Рост, см
+            <input
+              className="field tabular-nums mt-1"
+              inputMode="decimal"
+              value={height}
+              placeholder="180"
+              onChange={(e) => setHeight(e.target.value)}
+            />
+          </label>
+        </div>
+        <div className="space-y-1">
+          <span className="text-xs text-muted">Пол</span>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setSex(sex === 'male' ? '' : 'male')}
+              className={`rounded-xl border min-h-[44px] text-sm font-medium ${
+                sex === 'male' ? 'border-accent bg-accent-soft text-text' : 'border-border bg-surface-2 text-muted'
+              }`}
+            >
+              Мужской
+            </button>
+            <button
+              type="button"
+              onClick={() => setSex(sex === 'female' ? '' : 'female')}
+              className={`rounded-xl border min-h-[44px] text-sm font-medium ${
+                sex === 'female' ? 'border-accent bg-accent-soft text-text' : 'border-border bg-surface-2 text-muted'
+              }`}
+            >
+              Женский
+            </button>
+          </div>
+        </div>
+        <div className="space-y-1">
+          <span className="text-xs text-muted">Цель</span>
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={() => setGoal(goal === 'lose' ? '' : 'lose')}
+              className={`rounded-xl border min-h-[44px] text-sm font-medium ${
+                goal === 'lose' ? 'border-accent bg-accent-soft text-text' : 'border-border bg-surface-2 text-muted'
+              }`}
+            >
+              Похудеть
+            </button>
+            <button
+              type="button"
+              onClick={() => setGoal(goal === 'maintain' ? '' : 'maintain')}
+              className={`rounded-xl border min-h-[44px] text-sm font-medium ${
+                goal === 'maintain' ? 'border-accent bg-accent-soft text-text' : 'border-border bg-surface-2 text-muted'
+              }`}
+            >
+              Держать
+            </button>
+            <button
+              type="button"
+              onClick={() => setGoal(goal === 'gain' ? '' : 'gain')}
+              className={`rounded-xl border min-h-[44px] text-sm font-medium ${
+                goal === 'gain' ? 'border-accent bg-accent-soft text-text' : 'border-border bg-surface-2 text-muted'
+              }`}
+            >
+              Набрать
+            </button>
+          </div>
+        </div>
+        <label className="text-xs text-muted">
+          Желаемый вес, кг
+          <input
+            className="field tabular-nums mt-1"
+            inputMode="decimal"
+            value={targetWeight}
+            placeholder="75"
+            onChange={(e) => setTargetWeight(e.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          className="btn-primary w-full"
+          disabled={savingProfile}
+          onClick={() => void saveProfile()}
+        >
+          {savingProfile ? 'Сохранение…' : 'Сохранить профиль'}
+        </button>
+      </section>
 
       {/* Темы */}
       <section className="card space-y-3">

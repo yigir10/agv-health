@@ -42,6 +42,12 @@ interface ProfileRow {
   protein_per_kg: number;
   carbs_per_kg: number;
   rest_seconds: number;
+  display_name: string | null;
+  sex: string | null;
+  age: number | null;
+  height_cm: number | null;
+  goal: string | null;
+  target_weight_kg: number | null;
 }
 
 interface WeightRow {
@@ -501,6 +507,20 @@ function buildContext(input: {
     lines.push(
       `Цели: калории ${p.kcal_goal} ккал, белки ${p.protein_goal} г, жиры ${p.fat_goal} г, углеводы ${p.carbs_goal} г. Нормы: белки ${p.protein_per_kg} г/кг, углеводы ${p.carbs_per_kg} г/кг. Отдых между подходами: ${p.rest_seconds} с.`,
     );
+    const userParts: string[] = [];
+    const displayName = asString(p.display_name).trim();
+    if (displayName) userParts.push(`имя ${displayName}`);
+    if (p.sex === 'male') userParts.push('пол мужской');
+    if (p.sex === 'female') userParts.push('пол женский');
+    if (p.age != null) userParts.push(`возраст ${p.age}`);
+    if (p.height_cm != null) userParts.push(`рост ${Number(p.height_cm)} см`);
+    if (p.goal === 'lose') userParts.push('цель — похудеть');
+    else if (p.goal === 'maintain') userParts.push('цель — держать вес');
+    else if (p.goal === 'gain') userParts.push('цель — набрать вес');
+    if (p.target_weight_kg != null) userParts.push(`желаемый вес ${Number(p.target_weight_kg)} кг`);
+    if (userParts.length > 0) {
+      lines.push('Пользователь: ' + userParts.join(', ') + '.');
+    }
   } else {
     lines.push('Профиль и цели пока не заполнены.');
   }
@@ -791,6 +811,7 @@ Deno.serve(async (req) => {
       'Отвечай по-русски, дружелюбно, кратко и конкретно, простым языком.',
       `Текущая дата: ${today}.`,
       'Опирайся ТОЛЬКО на данные пользователя ниже и историю чата. Не выдумывай цифры и факты.',
+      'Обращайся к пользователю по имени, если оно известно; учитывай его пол, возраст, рост, цель и желаемый вес из данных ниже.',
       'Помогай с тренировками (упражнения, подходы, прогрессия, расписание), питанием (калории, белки/жиры/углеводы), весом и восстановлением.',
       'Не ставь медицинских диагнозов; при боли или травме советуй обратиться к врачу.',
       'Если данных мало — скажи об этом и предложи, что записать в приложении.',

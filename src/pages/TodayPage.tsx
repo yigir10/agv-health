@@ -1,4 +1,4 @@
-import { Check, Dumbbell, Scale } from 'lucide-react';
+import { Check, Dumbbell, Scale, Settings } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
@@ -10,9 +10,10 @@ import type { AppTab, FoodLog, WeightLog } from '../types/database';
 
 interface TodayPageProps {
   onNavigate: (tab: AppTab) => void;
+  onOpenSettings: () => void;
 }
 
-export function TodayPage({ onNavigate }: TodayPageProps) {
+export function TodayPage({ onNavigate, onOpenSettings }: TodayPageProps) {
   const { user, profile, showToast, refreshProfile } = useApp();
   const today = todayISO();
 
@@ -150,8 +151,16 @@ export function TodayPage({ onNavigate }: TodayPageProps) {
 
   return (
     <div className="max-w-lg mx-auto px-4 pt-4 pb-nav-safe pt-safe space-y-4">
-      <header>
+      <header className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">{formatRuDate(today)}</h1>
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="w-11 h-11 rounded-xl bg-surface border border-border flex items-center justify-center text-muted"
+          aria-label="Настройки"
+        >
+          <Settings className="w-5 h-5" />
+        </button>
       </header>
 
       <SyncBanner />

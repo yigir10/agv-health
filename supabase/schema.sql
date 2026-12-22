@@ -478,3 +478,20 @@ grant select, insert, update, delete on table public.workout_schedule to authent
 drop policy if exists "workout_schedule_own" on public.workout_schedule;
 create policy "workout_schedule_own" on public.workout_schedule
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Чат с ИИ-коучем (история сохраняется).
+create table if not exists public.coach_messages (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  role text not null check (role in ('user', 'assistant')),
+  content text not null check (char_length(content) between 1 and 8000),
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_coach_messages_user_created on public.coach_messages(user_id, created_at);
+alter table public.coach_messages enable row level security;
+revoke all on table public.coach_messages from public, anon;
+grant select, insert, delete on table public.coach_messages to authenticated;
+grant select, insert, delete on table public.coach_messages to service_role;
+drop policy if exists "coach_messages_own" on public.coach_messages;
+create policy "coach_messages_own" on public.coach_messages
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);

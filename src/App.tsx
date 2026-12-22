@@ -3,6 +3,7 @@ import { BottomNav } from './components/BottomNav';
 import { Toast } from './components/Toast';
 import { useApp } from './context/AppContext';
 import { AuthPage } from './pages/AuthPage';
+import { CoachPage } from './pages/CoachPage';
 import { FoodPage } from './pages/FoodPage';
 import { GymPage } from './pages/GymPage';
 import { ProgressPage } from './pages/ProgressPage';
@@ -44,15 +45,12 @@ export default function App() {
   return (
     <>
       <Toast />
-      {activeTab === 'today' && <TodayPage onNavigate={setActiveTab} />}
+      {activeTab === 'today' && <TodayPage onNavigate={setActiveTab} onOpenSettings={() => setShowSettings(true)} />}
       {activeTab === 'gym' && <GymPage />}
       {activeTab === 'food' && <FoodPage />}
       {activeTab === 'progress' && <ProgressPage />}
-      <BottomNav
-        activeTab={activeTab}
-        onChange={setActiveTab}
-        onOpenSettings={() => setShowSettings(true)}
-      />
+      {activeTab === 'coach' && <CoachPage />}
+      <BottomNav activeTab={activeTab} onChange={setActiveTab} />
     </>
   );
 }

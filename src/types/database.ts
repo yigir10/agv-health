@@ -4,7 +4,7 @@ export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 
 export type FoodSource = 'user' | 'open_food_facts' | 'ai_label' | 'ai_meal';
 
-export type AppTab = 'today' | 'gym' | 'food' | 'progress';
+export type AppTab = 'today' | 'gym' | 'food' | 'progress' | 'coach';
 
 export interface Profile {
   user_id: string;

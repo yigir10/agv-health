@@ -16,9 +16,9 @@ import {
 
 const SUGGESTIONS = [
   'Составь план тренировок на неделю',
+  'Запиши мой вес 82 кг',
   'Как мне добрать белок?',
   'Проанализируй мой вес за месяц',
-  'Что съесть до и после тренировки?',
 ];
 
 function sizeKb(parts: string[]): string {
@@ -146,7 +146,7 @@ export function CoachPage() {
           <div className="min-w-0">
             <h1 className="text-2xl font-bold">Коч</h1>
             <p className="text-[11px] text-muted">
-              ИИ-тренер видит твой вес, еду, тренировки и расписание
+              ИИ-тренер видит твои данные, записывает еду, вес и тренировки, меняет расписание и умеет искать в интернете
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -272,7 +272,7 @@ export function CoachPage() {
               ) : messages.length === 0 ? (
                 <div className="space-y-3">
                   <div className="card text-sm text-muted">
-                    Привет! Я твой ИИ-коч. Спроси о тренировках, питании или весе — я вижу твои данные в AGV HEALTH и помню прошлые сообщения.
+                    Привет! Я твой ИИ-тренер. Могу разобрать тренировки, питание и вес, записать еду, вес или тренировку, поменять расписание и найти что-то в интернете.
                   </div>
                   <div className="space-y-2">
                     {SUGGESTIONS.map((s) => (

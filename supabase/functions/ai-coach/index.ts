@@ -255,20 +255,27 @@ async function callGemini(
   model: string,
   systemPrompt: string,
   history: ChatMessage[],
+  search = false,
 ): Promise<ProviderCallResult> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const contents = history.map((m) => ({
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: m.content }],
   }));
+  const body: Record<string, unknown> = {
+    systemInstruction: { parts: [{ text: systemPrompt }] },
+    contents,
+    generationConfig: search
+      ? { temperature: 0.7 }
+      : { temperature: 0.7, responseMimeType: 'application/json' },
+  };
+  if (search) {
+    body.tools = [{ google_search: {} }];
+  }
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents,
-      generationConfig: { temperature: 0.7, responseMimeType: 'application/json' },
-    }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) {
     throw new Error(`Gemini error (${res.status}): ${(await res.text()).slice(0, 500)}`);
@@ -281,12 +288,68 @@ async function callGemini(
   return { text, tokens: data.usageMetadata?.totalTokenCount ?? 0 };
 }
 
-async function callOpenAI(
+interface OpenAIResponsesItem {
+  type?: string;
+  content?: Array<{ type?: string; text?: string }>;
+}
+
+async function callOpenAIResponses(
   apiKey: string,
   model: string,
   systemPrompt: string,
   history: ChatMessage[],
 ): Promise<ProviderCallResult> {
+  const res = await fetch('https://api.openai.com/v1/responses', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      instructions: systemPrompt,
+      input: history.map((m) => ({ role: m.role, content: m.content })),
+      tools: [{ type: 'web_search' }],
+      temperature: 0.7,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`OpenAI error (${res.status}): ${(await res.text()).slice(0, 500)}`);
+  }
+  const data = (await res.json()) as {
+    output_text?: unknown;
+    output?: OpenAIResponsesItem[];
+    usage?: { total_tokens?: number };
+  };
+  let text = '';
+  if (typeof data.output_text === 'string') {
+    text = data.output_text;
+  } else {
+    for (const item of data.output ?? []) {
+      if (item.type !== 'message') continue;
+      for (const c of item.content ?? []) {
+        if (c.type === 'output_text' && typeof c.text === 'string') text += c.text;
+      }
+    }
+  }
+  return { text, tokens: data.usage?.total_tokens ?? 0 };
+}
+
+async function callOpenAI(
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  history: ChatMessage[],
+  search = false,
+): Promise<ProviderCallResult> {
+  if (search) {
+    try {
+      const fallbackResult = await callOpenAIResponses(apiKey, model, systemPrompt, history);
+      if (fallbackResult.text.trim()) return fallbackResult;
+    } catch (err) {
+      console.error('ai-coach: OpenAI responses API failed, falling back to chat completions:', err);
+    }
+  }
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -316,7 +379,17 @@ async function callAnthropic(
   model: string,
   systemPrompt: string,
   history: ChatMessage[],
+  search = false,
 ): Promise<ProviderCallResult> {
+  const body: Record<string, unknown> = {
+    model,
+    max_tokens: 1500,
+    system: systemPrompt,
+    messages: history.map((m) => ({ role: m.role, content: m.content })),
+  };
+  if (search) {
+    body.tools = [{ type: 'web_search_20250305', name: 'web_search' }];
+  }
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
@@ -324,12 +397,7 @@ async function callAnthropic(
       'x-api-key': apiKey,
       'anthropic-version': '2023-06-01',
     },
-    body: JSON.stringify({
-      model,
-      max_tokens: 1500,
-      system: systemPrompt,
-      messages: history.map((m) => ({ role: m.role, content: m.content })),
-    }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) {
     throw new Error(`Anthropic error (${res.status}): ${(await res.text()).slice(0, 500)}`);
@@ -349,10 +417,67 @@ async function requestAi(
   model: string,
   systemPrompt: string,
   history: ChatMessage[],
+  search = false,
 ): Promise<ProviderCallResult> {
-  if (provider === 'openai') return callOpenAI(apiKey, model, systemPrompt, history);
-  if (provider === 'anthropic') return callAnthropic(apiKey, model, systemPrompt, history);
-  return callGemini(apiKey, model, systemPrompt, history);
+  const call = (withSearch: boolean): Promise<ProviderCallResult> => {
+    if (provider === 'openai') return callOpenAI(apiKey, model, systemPrompt, history, withSearch);
+    if (provider === 'anthropic') return callAnthropic(apiKey, model, systemPrompt, history, withSearch);
+    return callGemini(apiKey, model, systemPrompt, history, withSearch);
+  };
+  if (!search) return call(false);
+  try {
+    return await call(true);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const is4xx =
+      msg.startsWith('Gemini error (4') ||
+      msg.startsWith('OpenAI error (4') ||
+      msg.startsWith('Anthropic error (4');
+    if (!is4xx) throw err;
+    console.error('ai-coach: search call failed (4xx), retrying without search:', msg.slice(0, 200));
+    return call(false);
+  }
+}
+
+function normalizeNameKey(name: string): string {
+  return name.toLowerCase().replace(/\s+/g, '');
+}
+
+function findByName<T extends { id: string; name: string }>(list: T[], query: string): T | null {
+  const q = normalizeNameKey(query);
+  if (!q) return null;
+  const exact = list.filter((x) => normalizeNameKey(x.name) === q);
+  if (exact.length === 1) return exact[0];
+  const partial = list.filter((x) => {
+    const xn = normalizeNameKey(x.name);
+    return xn.includes(q) || q.includes(xn);
+  });
+  return partial.length === 1 ? partial[0] : null;
+}
+
+function isValidDateString(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
+
+function toFiniteNumber(value: unknown, fallback: number): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function roundTo(value: number, digits: number): number {
+  const f = 10 ** digits;
+  return Math.round(value * f) / f;
+}
+
+function clampRange(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : value != null ? String(value) : '';
 }
 
 function buildContext(input: {
@@ -678,22 +803,35 @@ Deno.serve(async (req) => {
       memoryList,
       '',
       'ФОРМАТ ОТВЕТА — СТРОГО JSON-ОБЪЕКТ БЕЗ MARKDOWN:',
-      '{"reply": "твой ответ пользователю", "memory_add": ["факты о пользователе, которые стоит запомнить надолго"], "memory_remove": ["фразы, которые описывают устаревшие факты о пользователе"]}',
-      'reply — обязательное непустое поле. memory_add/memory_remove — массивы строк (могут быть пустыми).',
+      '{"reply": "твой ответ пользователю", "memory_add": ["факты о пользователе, которые стоит запомнить надолго"], "memory_remove": ["фразы, которые описывают устаревшие факты о пользователе"], "actions": [{"type": "add_weight", "weight_kg": 82.5, "date": "2026-12-22"}, {"type": "add_food", "name": "Овсянка", "meal_type": "breakfast", "grams": 200, "kcal": 250, "protein": 8, "fat": 5, "carbs": 40, "date": "2026-12-22"}, {"type": "set_schedule", "weekday": 1, "template": "Название шаблона или отдых"}, {"type": "add_workout", "name": "Грудь", "date": "2026-12-22", "template": "Название шаблона", "exercises": [{"name": "Жим штанги", "sets": [{"weight": 60, "reps": 8}]}]}]}',
+      'reply — обязательное непустое поле. memory_add/memory_remove — массивы строк (могут быть пустыми). actions — массив объектов (может отсутствовать, если действий нет).',
       'В memory_add записывай только долговечные факты: цели, травмы, ограничения, любимые продукты, распорядок, предпочтения, доступный инвентарь, привычки. Не записывай разовые цифры веса, калорий и съеденной еды — они и так приходят в данных. Не дублируй то, что уже есть в памяти. Максимум 3 факта за ответ, каждый до 300 символов, короткой заметкой («Любит куриную грудку»).',
       'В memory_remove указывай ТОЧНЫЕ строки из сохранённой памяти, которые больше не актуальны (или фразу из них). Если пользователь просит забыть — используй memory_remove.',
-      'Никогда не упоминай в reply служебные поля memory_add/memory_remove и этот формат.',
+      '',
+      'ДЕЙСТВИЯ В ПРИЛОЖЕНИИ (поле actions):',
+      'Добавляй действия, только если пользователь ЯВНО просит что-то записать или изменить. Если пользователь просто спрашивает или просит совет — actions не добавляй (пустой массив или поля нет).',
+      'add_weight — записать вес: weight_kg — число (килограммы), date — дата в формате YYYY-MM-DD (можно не указывать, тогда сегодня).',
+      'add_food — записать еду: name — название блюда, meal_type — одно из breakfast/lunch/dinner/snack, grams — граммы, kcal/protein/fat/carbs — калории и БЖУ, date — дата (можно не указывать). Если пользователь не назвал граммы или КБЖУ — оцени сам и пометь в reply, что это примерно.',
+      'set_schedule — поставить шаблон на день недели: weekday — число 1 (Пн) … 7 (Вс), template — точное название шаблона из списка «Шаблоны тренировок» в данных пользователя или слово «отдых» (тогда расписание на этот день очищается).',
+      'add_workout — записать выполненную тренировку: date — дата, name — название (можно не указывать), template — название шаблона (можно не указывать; тогда упражнения берутся из шаблона или из exercises), exercises — массив упражнений, каждое с name (точное название из списка упражнений в данных) и sets — массив подходов {weight, reps}. Если подходы не указаны, а шаблон задан, используй целевые подходы из шаблона.',
+      'Никогда не выдумывай результат действия: не пиши, что что-то записано, пока не добавил соответствующий action. В reply кратко подтверждай, что именно собираешься записать.',
+      'Не дублируй: не добавляй несколько одинаковых действий. Если пользователь просит записать еду, но непонятно, какое это блюдо или когда — переспроси, действие не добавляй.',
+      'Не упоминай в reply служебные поля memory_add/memory_remove/actions и этот формат.',
+      '',
+      'ИНТЕРНЕТ-ПОИСК:',
+      'Тебе доступен поиск в интернете. Используй его, когда нужны свежие или внешние факты: исследования питания и тренировок, конкретные продукты и состав, цены, новости фитнеса. Не ищи то, что уже есть в данных пользователя (его вес, еду, тренировки) — они у тебя есть.',
+      'Если нашёл что-то в интернете — используй это в ответе, но не выдавай поисковую выдачу за собственное знание. Цифры из интернета помечай как информацию из источников, а не как данные пользователя.',
     ].join('\n');
 
-    let rawResult = await requestAi(provider, apiKey, model, systemPrompt, history);
+    let rawResult = await requestAi(provider, apiKey, model, systemPrompt, history, true);
     let totalTokens = rawResult.tokens;
-    let parsed: { reply?: unknown; memory_add?: unknown; memory_remove?: unknown } | null = null;
+    let parsed: { reply?: unknown; memory_add?: unknown; memory_remove?: unknown; actions?: unknown } | null = null;
     try {
       parsed = parseAiJson(rawResult.text) as typeof parsed;
     } catch {
       const retryPrompt = `${systemPrompt}\n\nВерни только валидный JSON-объект без markdown.`;
       try {
-        rawResult = await requestAi(provider, apiKey, model, retryPrompt, history);
+        rawResult = await requestAi(provider, apiKey, model, retryPrompt, history, true);
         totalTokens += rawResult.tokens;
         parsed = parseAiJson(rawResult.text) as typeof parsed;
       } catch {
@@ -722,7 +860,6 @@ Deno.serve(async (req) => {
         throw new Error('ИИ-коч не вернул ответ. Попробуй ещё раз.');
       }
     }
-    content = content.slice(0, 7500);
 
     if (memoryRemove.length > 0) {
       for (const raw of memoryRemove) {
@@ -772,6 +909,274 @@ Deno.serve(async (req) => {
       }
     }
 
+    // --- ДЕЙСТВИЯ (actions): выполняются после разбора ИИ, до сохранения ответа ---
+    const actionsDone: string[] = [];
+    const actionsError: string[] = [];
+    if (parsed && Array.isArray(parsed.actions)) {
+      const actionList = parsed.actions.filter(
+        (a): a is Record<string, unknown> => typeof a === 'object' && a !== null,
+      );
+      const exercisesAll = (exercisesRes.data ?? []) as ExerciseRow[];
+      const templatesAll = (templatesRes.data ?? []) as TemplateRow[];
+      const templateItemsAll = (itemsRes.data ?? []) as TemplateItemRow[];
+
+      const actionLabels: Record<string, string> = {
+        add_weight: 'записать вес',
+        add_food: 'записать еду',
+        set_schedule: 'изменить расписание',
+        add_workout: 'записать тренировку',
+      };
+
+      const runAddWorkout = async (
+        action: Record<string, unknown>,
+      ): Promise<{ done: string | null; errors: string[] }> => {
+        const innerErrors: string[] = [];
+        const date = isValidDateString(action.date) ? action.date : today;
+        const startedAt = `${date}T12:00:00.000Z`;
+        const finishedAt = startedAt;
+
+        let tpl: TemplateRow | null = null;
+        const templateName = asString(action.template).trim();
+        if (templateName) {
+          tpl = findByName(templatesAll, templateName);
+          if (!tpl) {
+            innerErrors.push(`Не удалось записать тренировку: шаблон «${templateName}» не найден или неоднозначен`);
+            return { done: null, errors: innerErrors };
+          }
+        }
+
+        interface PlannedSet {
+          weight: number;
+          reps: number;
+        }
+        interface PlannedExercise {
+          id: string;
+          name: string;
+          sets: PlannedSet[];
+        }
+        const planned: PlannedExercise[] = [];
+        const rawExercises = Array.isArray(action.exercises) ? action.exercises : [];
+
+        if (rawExercises.length === 0) {
+          // Упражнения не заданы — берём из шаблона (целевые подходы × повторы, вес 0)
+          if (!tpl) {
+            innerErrors.push('Не удалось записать тренировку: не найдены упражнения');
+            return { done: null, errors: innerErrors };
+          }
+          for (const item of templateItemsAll) {
+            if (item.template_id !== tpl.id) continue;
+            const ex = exercisesAll.find((e) => e.id === item.exercise_id);
+            if (!ex) continue;
+            const targetSets = Math.round(toFiniteNumber(item.target_sets, 1));
+            const targetReps = Math.round(clampRange(toFiniteNumber(item.target_reps, 1), 0, 1000));
+            const sets: PlannedSet[] = [];
+            for (let i = 0; i < targetSets; i += 1) {
+              sets.push({ weight: 0, reps: targetReps });
+            }
+            if (sets.length > 0) {
+              planned.push({ id: ex.id, name: ex.name, sets });
+            }
+          }
+        } else {
+          for (const rawEx of rawExercises) {
+            if (typeof rawEx !== 'object' || rawEx === null) continue;
+            const exObj = rawEx as Record<string, unknown>;
+            const exName = asString(exObj.name).trim();
+            const ex = findByName(exercisesAll, exName);
+            if (!ex) {
+              innerErrors.push(
+                `Не удалось записать упражнение «${exName || 'без названия'}»: не найдено или найдено несколько совпадений`,
+              );
+              continue;
+            }
+            const rawSets = Array.isArray(exObj.sets) ? exObj.sets : [];
+            const sets: PlannedSet[] = [];
+            for (const rawSet of rawSets) {
+              if (typeof rawSet !== 'object' || rawSet === null) continue;
+              const s = rawSet as Record<string, unknown>;
+              const weightRaw = Number(s.weight);
+              const repsRaw = Number(s.reps);
+              const weight = Number.isFinite(weightRaw) ? roundTo(clampRange(weightRaw, 0, 1000), 1) : 0;
+              if (!Number.isInteger(repsRaw) || repsRaw < 0 || repsRaw > 1000) continue;
+              sets.push({ weight, reps: repsRaw });
+            }
+            if (sets.length === 0) {
+              innerErrors.push(`Не удалось записать упражнение «${ex.name}»: не указано ни одного корректного подхода`);
+              continue;
+            }
+            planned.push({ id: ex.id, name: ex.name, sets });
+          }
+        }
+
+        if (planned.length === 0) {
+          innerErrors.push('Не удалось записать тренировку: не найдены упражнения');
+          return { done: null, errors: innerErrors };
+        }
+
+        const workoutName = asString(action.name).trim().slice(0, 120) || tpl?.name || 'Тренировка';
+        const { data: workoutData, error: woErr } = await adminClient
+          .from('workouts')
+          .insert({
+            user_id: userData.user.id,
+            template_id: tpl?.id ?? null,
+            name: workoutName,
+            started_at: startedAt,
+            finished_at: finishedAt,
+          })
+          .select('id')
+          .single();
+        if (woErr || !workoutData) {
+          innerErrors.push(`Не удалось записать тренировку «${workoutName}»: ${woErr?.message ?? 'пустой ответ базы'}`);
+          return { done: null, errors: innerErrors };
+        }
+        const workoutId = (workoutData as { id: string }).id;
+
+        const setRows: Array<{
+          user_id: string;
+          workout_id: string;
+          exercise_id: string;
+          set_number: number;
+          weight: number;
+          reps: number;
+          completed: boolean;
+        }> = [];
+        for (const ex of planned) {
+          ex.sets.forEach((s, i) => {
+            setRows.push({
+              user_id: userData.user.id,
+              workout_id: workoutId,
+              exercise_id: ex.id,
+              set_number: i + 1,
+              weight: s.weight,
+              reps: s.reps,
+              completed: true,
+            });
+          });
+        }
+        const { error: wsErr } = await adminClient.from('workout_sets').insert(setRows);
+        if (wsErr) {
+          innerErrors.push(`Не удалось записать подходы тренировки «${workoutName}»: ${wsErr.message}`);
+          return { done: null, errors: innerErrors };
+        }
+
+        return {
+          done: `Записана тренировка «${workoutName}» на ${date}: ${planned.length} упр., ${setRows.length} подх.`,
+          errors: innerErrors,
+        };
+      };
+
+      for (const action of actionList) {
+        const type = asString(action.type).trim();
+        const label = actionLabels[type] ?? 'выполнить действие';
+        try {
+          if (type === 'add_weight') {
+            const weightRaw = Number(action.weight_kg);
+            if (!Number.isFinite(weightRaw) || weightRaw < 20 || weightRaw > 350) {
+              throw new Error('вес должен быть числом от 20 до 350 кг');
+            }
+            const weightKg = roundTo(weightRaw, 2);
+            const date = isValidDateString(action.date) ? action.date : today;
+            const { error: wErr } = await adminClient
+              .from('weight_logs')
+              .upsert(
+                { user_id: userData.user.id, log_date: date, weight_kg: weightKg },
+                { onConflict: 'user_id,log_date' },
+              );
+            if (wErr) throw new Error(wErr.message);
+            actionsDone.push(`Записан вес ${weightKg} кг на ${date}`);
+          } else if (type === 'add_food') {
+            const name = asString(action.name).replace(/\s+/g, ' ').trim().slice(0, 120);
+            if (!name) {
+              throw new Error('не указано название блюда');
+            }
+            const mealRaw = asString(action.meal_type).trim().toLowerCase();
+            const mealType = ['breakfast', 'lunch', 'dinner', 'snack'].includes(mealRaw) ? mealRaw : 'snack';
+            const gramsRaw = Number(action.grams);
+            const grams = roundTo(
+              clampRange(Number.isFinite(gramsRaw) && gramsRaw > 0 ? gramsRaw : 100, 1, 5000),
+              1,
+            );
+            const macro = (value: unknown, max: number): number => {
+              const n = Number(value);
+              return Number.isFinite(n) && n > 0 ? roundTo(Math.min(n, max), 1) : 0;
+            };
+            const kcal = macro(action.kcal, 10000);
+            const protein = macro(action.protein, 1000);
+            const fat = macro(action.fat, 1000);
+            const carbs = macro(action.carbs, 1000);
+            const date = isValidDateString(action.date) ? action.date : today;
+            const { error: fErr } = await adminClient.from('food_logs').insert({
+              user_id: userData.user.id,
+              log_date: date,
+              meal_type: mealType,
+              name,
+              grams,
+              kcal,
+              protein,
+              fat,
+              carbs,
+            });
+            if (fErr) throw new Error(fErr.message);
+            actionsDone.push(
+              `Добавлена еда: «${name}», ${grams} г — ${kcal} ккал (Б ${protein} / Ж ${fat} / У ${carbs}), ${MEALS[mealType]}, ${date}`,
+            );
+          } else if (type === 'set_schedule') {
+            const weekdayRaw = Number(action.weekday);
+            if (!Number.isInteger(weekdayRaw) || weekdayRaw < 1 || weekdayRaw > 7) {
+              throw new Error('день недели должен быть целым числом от 1 (Пн) до 7 (Вс)');
+            }
+            const weekday = weekdayRaw;
+            const templateRaw = asString(action.template).trim().toLowerCase();
+            if (!templateRaw || templateRaw === 'отдых') {
+              const { error: delErr } = await adminClient
+                .from('workout_schedule')
+                .delete()
+                .eq('user_id', userData.user.id)
+                .eq('weekday', weekday);
+              if (delErr) throw new Error(delErr.message);
+              actionsDone.push(`Расписание: ${WEEKDAYS[weekday]} — отдых`);
+            } else {
+              const tpl = findByName(templatesAll, templateRaw);
+              if (!tpl) {
+                throw new Error(`Шаблон «${asString(action.template).trim()}» не найден или неоднозначен`);
+              }
+              const { error: upErr } = await adminClient
+                .from('workout_schedule')
+                .upsert(
+                  {
+                    user_id: userData.user.id,
+                    weekday,
+                    template_id: tpl.id,
+                    updated_at: new Date().toISOString(),
+                  },
+                  { onConflict: 'user_id,weekday' },
+                );
+              if (upErr) throw new Error(upErr.message);
+              actionsDone.push(`Расписание: ${WEEKDAYS[weekday]} — «${tpl.name}»`);
+            }
+          } else if (type === 'add_workout') {
+            const result = await runAddWorkout(action);
+            actionsError.push(...result.errors);
+            if (result.done) actionsDone.push(result.done);
+          } else {
+            throw new Error(`неизвестный тип действия «${type || '—'}»`);
+          }
+        } catch (e) {
+          const reason = e instanceof Error ? e.message : 'неизвестная ошибка';
+          actionsError.push(`Не удалось ${label}: ${reason}`);
+          console.error(`ai-coach: action ${type || 'unknown'} failed:`, e);
+        }
+      }
+    }
+
+    if (actionsDone.length > 0) {
+      content += `\n\n✅ ${actionsDone.join('\n✅ ')}`;
+    }
+    if (actionsError.length > 0) {
+      content += `\n\n⚠️ ${actionsError.join('\n⚠️ ')}`;
+    }
+    content = content.slice(0, 8000);
+
     const { error: assistantErr } = await adminClient.from('coach_messages').insert({
       user_id: userData.user.id,
       role: 'assistant',
@@ -782,10 +1187,18 @@ Deno.serve(async (req) => {
       throw new Error(`Не удалось сохранить ответ: ${assistantErr.message}`);
     }
 
-    return new Response(JSON.stringify({ reply: content, tokens: totalTokens }), {
-      status: 200,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    return new Response(
+      JSON.stringify({
+        reply: content,
+        tokens: totalTokens,
+        actions_done: actionsDone,
+        actions_error: actionsError,
+      }),
+      {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      },
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Внутренняя ошибка ИИ-коча';
     console.error('ai-coach error:', message, err);

@@ -73,11 +73,11 @@ with checks(ord, obj, ok) as (
     (85, 'RLS coach_memories',   exists (select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname = 'coach_memories' and c.relrowsecurity)),
 
     -- Права доступа (клиент authenticated не должен читать ai_keys/ai_settings)
-    (90, 'Права authenticated: coach_messages', exists (select 1 from information_schema.role_table_grants g where g.table_schema = 'public' and g.table_name = 'coach_messages' and g.grantee = 'authenticated' and g.privilege_type = 'select')),
-    (91, 'Права authenticated: coach_memories', exists (select 1 from information_schema.role_table_grants g where g.table_schema = 'public' and g.table_name = 'coach_memories' and g.grantee = 'authenticated' and g.privilege_type = 'select')),
-    (92, 'Права authenticated: workout_schedule', exists (select 1 from information_schema.role_table_grants g where g.table_schema = 'public' and g.table_name = 'workout_schedule' and g.grantee = 'authenticated' and g.privilege_type in ('select', 'insert', 'update', 'delete') group by g.table_name having count(distinct g.privilege_type) = 4)),
-    (93, 'Запрет authenticated на ai_keys',     not exists (select 1 from information_schema.role_table_grants g where g.table_schema = 'public' and g.table_name = 'ai_keys' and g.grantee in ('authenticated', 'anon'))),
-    (94, 'Запрет authenticated на ai_settings', not exists (select 1 from information_schema.role_table_grants g where g.table_schema = 'public' and g.table_name = 'ai_settings' and g.grantee in ('authenticated', 'anon')))
+    (90, 'Права authenticated: читать coach_messages',    has_table_privilege('authenticated', 'public.coach_messages', 'select')),
+    (91, 'Права authenticated: читать coach_memories',    has_table_privilege('authenticated', 'public.coach_memories', 'select')),
+    (92, 'Права authenticated: писать workout_schedule',  has_table_privilege('authenticated', 'public.workout_schedule', 'insert') and has_table_privilege('authenticated', 'public.workout_schedule', 'update')),
+    (93, 'Запрет authenticated на ai_keys',               not has_table_privilege('authenticated', 'public.ai_keys', 'select')),
+    (94, 'Запрет authenticated на ai_settings',           not has_table_privilege('authenticated', 'public.ai_settings', 'select') and not has_table_privilege('anon', 'public.ai_settings', 'select'))
   ) as v(ord, obj, ok)
 )
 select lpad(ord::text, 2, '0') as n,

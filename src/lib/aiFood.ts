@@ -105,3 +105,32 @@ export async function parseFoodWithAI(params: ParseFoodParams): Promise<AiFoodPa
   }
   return data.items;
 }
+
+export async function deleteAiKey(provider: AiProvider): Promise<void> {
+  const { error } = await supabase.rpc('delete_ai_key', { p_provider: provider });
+  if (error) throw new Error(error.message || 'Не удалось удалить ключ ИИ.');
+}
+
+export async function checkAiKey(provider: AiProvider): Promise<void> {
+  const { data, error } = await supabase.functions.invoke<{
+    ok?: boolean;
+    error?: string;
+  }>('ai-food-parse', { body: { mode: 'check', provider } });
+
+  if (error) {
+    let message = error.message || 'Не удалось проверить ключ ИИ.';
+    try {
+      const ctx = (error as unknown as { context?: Response }).context;
+      if (ctx && typeof ctx.json === 'function') {
+        const body = (await ctx.json()) as { error?: string; message?: string };
+        if (body?.error) message = body.error;
+        else if (body?.message) message = body.message;
+      }
+    } catch {
+      // оставляем исходный текст ошибки
+    }
+    throw new Error(message);
+  }
+  if (data?.error) throw new Error(data.error);
+  if (!data?.ok) throw new Error('Ключ ИИ не прошёл проверку.');
+}

@@ -16,7 +16,7 @@ import { supabase } from '../lib/supabase';
 import type { FoodLog, MealType } from '../types/database';
 
 export function FoodPage() {
-  const { user, profile, showToast } = useApp();
+  const { user, profile, showToast, dataVersion } = useApp();
   const [date, setDate] = useState(() => todayISO());
   const [logs, setLogs] = useState<FoodLog[]>([]);
   const [sheetMeal, setSheetMeal] = useState<MealType | null>(null);
@@ -36,7 +36,7 @@ export function FoodPage() {
 
   useEffect(() => {
     void loadLogs();
-  }, [loadLogs]);
+  }, [loadLogs, dataVersion]);
 
   const totals = logs.reduce(
     (acc, r) => ({
@@ -55,11 +55,21 @@ export function FoodPage() {
   const kcalLeft = Math.round(kcalGoal - totals.kcal);
 
   const deleteEntry = async (id: string) => {
-    await supabase.from('food_logs').delete().eq('id', id);
+    if (!user) return;
+    const { error } = await supabase
+      .from('food_logs')
+      .delete()
+      .eq('id', id)
+      .eq('user_id', user.id);
+    if (error) {
+      showToast('Не удалось удалить запись', 'error');
+      return;
+    }
     setLogs((prev) => prev.filter((x) => x.id !== id));
   };
 
   const saveEditedGrams = async (entry: FoodLog) => {
+    if (!user) return;
     const newGrams = Math.max(1, parseNum(editGrams));
     const ratio = newGrams / Math.max(1, Number(entry.grams));
     const updated = {
@@ -69,11 +79,17 @@ export function FoodPage() {
       fat: round1(Number(entry.fat) * ratio),
       carbs: round1(Number(entry.carbs) * ratio),
     };
-    const { error } = await supabase.from('food_logs').update(updated).eq('id', entry.id);
-    setEditingId(null);
-    if (!error) {
-      setLogs((prev) => prev.map((x) => (x.id === entry.id ? { ...x, ...updated } : x)));
+    const { error } = await supabase
+      .from('food_logs')
+      .update(updated)
+      .eq('id', entry.id)
+      .eq('user_id', user.id);
+    if (error) {
+      showToast('Не удалось сохранить вес порции', 'error');
+      return;
     }
+    setEditingId(null);
+    setLogs((prev) => prev.map((x) => (x.id === entry.id ? { ...x, ...updated } : x)));
   };
 
   const copyYesterdayMeal = async (meal: MealType) => {

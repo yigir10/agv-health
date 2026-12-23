@@ -44,6 +44,7 @@ with checks(ord, obj, ok) as (
     (43, 'Функция save_ai_settings',              exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'save_ai_settings')),
     (44, 'Функция save_ai_key',                   exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'save_ai_key')),
     (45, 'Функция get_ai_settings_status',        exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'get_ai_settings_status')),
+    (46, 'Функция delete_ai_key',                 exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'delete_ai_key')),
 
     -- Триггеры
     (50, 'Триггер on_auth_user_created',               exists (select 1 from pg_trigger t where not t.tgisinternal and t.tgname = 'on_auth_user_created')),
@@ -77,7 +78,8 @@ with checks(ord, obj, ok) as (
     (91, 'Права authenticated: читать coach_memories',    has_table_privilege('authenticated', 'public.coach_memories', 'select')),
     (92, 'Права authenticated: писать workout_schedule',  has_table_privilege('authenticated', 'public.workout_schedule', 'insert') and has_table_privilege('authenticated', 'public.workout_schedule', 'update')),
     (93, 'Запрет authenticated на ai_keys',               not has_table_privilege('authenticated', 'public.ai_keys', 'select')),
-    (94, 'Запрет authenticated на ai_settings',           not has_table_privilege('authenticated', 'public.ai_settings', 'select') and not has_table_privilege('anon', 'public.ai_settings', 'select'))
+    (94, 'Запрет authenticated на ai_settings',           not has_table_privilege('authenticated', 'public.ai_settings', 'select') and not has_table_privilege('anon', 'public.ai_settings', 'select')),
+    (95, 'Права authenticated: выполнить delete_ai_key',  has_function_privilege('authenticated', 'public.delete_ai_key(text)', 'execute') and not has_function_privilege('anon', 'public.delete_ai_key(text)', 'execute'))
   ) as v(ord, obj, ok)
 )
 select lpad(ord::text, 2, '0') as n,

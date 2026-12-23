@@ -8,6 +8,31 @@ export function AuthPage() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sendingReset, setSendingReset] = useState(false);
+
+  const sendReset = async () => {
+    const mail = email.trim();
+    if (!mail) {
+      setError('Сначала введи почту, на которую зарегистрирован аккаунт.');
+      setMessage(null);
+      return;
+    }
+    setError(null);
+    setMessage(null);
+    setSendingReset(true);
+    try {
+      const { error: err } = await supabase.auth.resetPasswordForEmail(mail, {
+        redirectTo: window.location.origin,
+      });
+      if (err) {
+        setError('Не удалось отправить письмо для восстановления.');
+      } else {
+        setMessage('Письмо для восстановления пароля отправлено. Открой ссылку из письма на этом устройстве.');
+      }
+    } finally {
+      setSendingReset(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -89,6 +114,17 @@ export function AuthPage() {
           <button type="submit" className="btn-primary w-full" disabled={busy || !isSupabaseConfigured}>
             {busy ? 'Подожди...' : isSignUp ? 'Создать аккаунт' : 'Войти'}
           </button>
+
+          {!isSignUp && (
+            <button
+              type="button"
+              className="w-full min-h-[44px] text-sm text-muted"
+              disabled={busy || sendingReset || !isSupabaseConfigured}
+              onClick={() => void sendReset()}
+            >
+              {sendingReset ? 'Отправляю письмо...' : 'Забыли пароль?'}
+            </button>
+          )}
 
           <button
             type="button"

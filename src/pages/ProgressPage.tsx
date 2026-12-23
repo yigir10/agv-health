@@ -23,7 +23,7 @@ type ProgressMode = 'weight' | 'exercises' | 'nutrition';
 type RangeDays = 30 | 90 | 365 | 0;
 
 export function ProgressPage() {
-  const { user, profile, refreshProfile } = useApp();
+  const { user, profile, refreshProfile, dataVersion, showToast } = useApp();
   const [mode, setMode] = useState<ProgressMode>('weight');
   const [rangeDays, setRangeDays] = useState<RangeDays>(30);
 
@@ -75,7 +75,7 @@ export function ProgressPage() {
 
   useEffect(() => {
     void loadData();
-  }, [loadData]);
+  }, [loadData, dataVersion]);
 
   const filteredTrend = useMemo(() => {
     const allTrend = computeWeightTrend(weights);
@@ -90,8 +90,17 @@ export function ProgressPage() {
     latestTrend && firstTrend ? latestTrend.trend - firstTrend.trend : null;
 
   const deleteWeight = async (id: string) => {
-    const { error } = await supabase.from('weight_logs').delete().eq('id', id);
-    if (error) return;
+    if (!user) return;
+    if (!window.confirm('Удалить запись веса?')) return;
+    const { error } = await supabase
+      .from('weight_logs')
+      .delete()
+      .eq('id', id)
+      .eq('user_id', user.id);
+    if (error) {
+      showToast('Не удалось удалить запись веса', 'error');
+      return;
+    }
     setWeights((prev) => prev.filter((w) => w.id !== id));
     await refreshProfile();
   };

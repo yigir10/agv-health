@@ -22,7 +22,7 @@ interface TemplateWithItems extends WorkoutTemplate {
 }
 
 export function GymPage() {
-  const { user, showToast } = useApp();
+  const { user, showToast, dataVersion } = useApp();
 
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [templates, setTemplates] = useState<TemplateWithItems[]>([]);
@@ -67,7 +67,7 @@ export function GymPage() {
 
   useEffect(() => {
     void loadGymData();
-  }, [loadGymData]);
+  }, [loadGymData, dataVersion]);
 
   const exerciseName = (id: string) => exercises.find((e) => e.id === id)?.name ?? 'Упражнение';
 
@@ -102,8 +102,17 @@ export function GymPage() {
   };
 
   const deleteTemplate = async (id: string) => {
+    if (!user) return;
     if (!window.confirm('Удалить этот шаблон?')) return;
-    await supabase.from('workout_templates').delete().eq('id', id);
+    const { error } = await supabase
+      .from('workout_templates')
+      .delete()
+      .eq('id', id)
+      .eq('user_id', user.id);
+    if (error) {
+      showToast('Не удалось удалить шаблон', 'error');
+      return;
+    }
     showToast('Шаблон удалён', 'info');
     void loadGymData();
   };

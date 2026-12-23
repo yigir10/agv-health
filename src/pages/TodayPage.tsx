@@ -1,10 +1,10 @@
-import { Check, Dumbbell, Scale, Settings } from 'lucide-react';
+import { Check, Dumbbell, Play, Scale, Settings } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
 import { addDaysISO, computeWeightTrend, formatRuDate, getWeekdayISO, todayISO, WEEKDAY_LABELS } from '../lib/dates';
 import { fmtNum, parseNum, round1 } from '../lib/numbers';
-import { enqueueWeight } from '../lib/offlineQueue';
+import { enqueueWeight, loadActiveDraft } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
 import type { AppTab, FoodLog, WeightLog } from '../types/database';
 
@@ -14,8 +14,23 @@ interface TodayPageProps {
 }
 
 export function TodayPage({ onNavigate, onOpenSettings }: TodayPageProps) {
-  const { user, profile, showToast, refreshProfile } = useApp();
-  const today = todayISO();
+  const { user, profile, showToast, refreshProfile, dataVersion } = useApp();
+  const [today, setToday] = useState(() => todayISO());
+  const [activeDraftName, setActiveDraftName] = useState<string | null>(() => loadActiveDraft()?.name ?? null);
+
+  useEffect(() => {
+    const refreshLocal = () => {
+      const next = todayISO();
+      setToday((prev) => (prev === next ? prev : next));
+      setActiveDraftName(loadActiveDraft()?.name ?? null);
+    };
+    const id = window.setInterval(refreshLocal, 60_000);
+    document.addEventListener('visibilitychange', refreshLocal);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', refreshLocal);
+    };
+  }, []);
 
   const [todayWeight, setTodayWeight] = useState<number | null>(null);
   const [weightInput, setWeightInput] = useState('');
@@ -28,6 +43,7 @@ export function TodayPage({ onNavigate, onOpenSettings }: TodayPageProps) {
 
   const loadData = useCallback(async () => {
     if (!user) return;
+    setActiveDraftName(loadActiveDraft()?.name ?? null);
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
 
@@ -90,7 +106,7 @@ export function TodayPage({ onNavigate, onOpenSettings }: TodayPageProps) {
       .from('workout_schedule')
       .select('template_id')
       .eq('user_id', user.id)
-      .eq('weekday', getWeekdayISO())
+      .eq('weekday', getWeekdayISO(today))
       .maybeSingle();
     if (plan) {
       const { data: tpl } = await supabase
@@ -106,7 +122,7 @@ export function TodayPage({ onNavigate, onOpenSettings }: TodayPageProps) {
 
   useEffect(() => {
     void loadData();
-  }, [loadData]);
+  }, [loadData, dataVersion]);
 
   const saveWeight = async () => {
     if (!user) return;
@@ -264,16 +280,27 @@ export function TodayPage({ onNavigate, onOpenSettings }: TodayPageProps) {
             <Dumbbell className="w-4 h-4 text-accent" />
             <span>Тренировка</span>
           </div>
-          {workoutDoneToday && (
-            <span className="flex items-center gap-1 text-xs font-medium text-ok">
-              <Check className="w-4 h-4" /> Выполнена
+          {activeDraftName ? (
+            <span className="flex items-center gap-1 text-xs font-medium text-accent">
+              <Play className="w-4 h-4" /> Идёт тренировка
             </span>
+          ) : (
+            workoutDoneToday && (
+              <span className="flex items-center gap-1 text-xs font-medium text-ok">
+                <Check className="w-4 h-4" /> Выполнена
+              </span>
+            )
           )}
         </div>
-        {plannedName && (
+        {!activeDraftName && plannedName && (
           <p className="text-sm text-muted">
-            По плану на {WEEKDAY_LABELS[getWeekdayISO()].toLowerCase()}:{' '}
+            По плану на {WEEKDAY_LABELS[getWeekdayISO(today)].toLowerCase()}:{' '}
             <span className="text-accent font-medium">{plannedName}</span>
+          </p>
+        )}
+        {activeDraftName && (
+          <p className="text-sm text-muted">
+            Активная тренировка: <span className="text-accent font-medium">{activeDraftName}</span>
           </p>
         )}
         <button
@@ -281,7 +308,11 @@ export function TodayPage({ onNavigate, onOpenSettings }: TodayPageProps) {
           className="btn-primary w-full"
           onClick={() => onNavigate('gym')}
         >
-          {workoutDoneToday ? 'Открыть зал' : 'Начать тренировку'}
+          {activeDraftName
+            ? 'Продолжить тренировку'
+            : workoutDoneToday
+              ? 'Открыть зал'
+              : 'Начать тренировку'}
         </button>
       </div>
     </div>

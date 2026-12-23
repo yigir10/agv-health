@@ -27,7 +27,7 @@ function sizeKb(parts: string[]): string {
 }
 
 export function CoachPage() {
-  const { user, showToast } = useApp();
+  const { user, showToast, dataVersion } = useApp();
   const [messages, setMessages] = useState<CoachMessage[]>([]);
   const [memories, setMemories] = useState<CoachMemory[]>([]);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -63,7 +63,7 @@ export function CoachPage() {
       void loadMessages();
       void loadAllMemories();
     }
-  }, [user, loadMessages, loadAllMemories]);
+  }, [user, loadMessages, loadAllMemories, dataVersion]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' });

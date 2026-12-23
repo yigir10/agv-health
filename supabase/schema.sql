@@ -356,6 +356,7 @@ grant select on table public.ai_keys to service_role;
 
 drop function if exists public.save_ai_settings(text, text);
 drop function if exists public.save_ai_key(text, text);
+drop function if exists public.delete_ai_key(text);
 drop function if exists public.get_ai_settings_status();
 drop function if exists public.delete_ai_settings();
 
@@ -423,6 +424,31 @@ begin
 end;
 $$;
 
+create or replace function public.delete_ai_key(
+  p_provider text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_user uuid := auth.uid();
+  v_provider text := lower(trim(coalesce(p_provider, 'gemini')));
+begin
+  if v_user is null then
+    raise exception 'Требуется авторизация.' using errcode = '28000';
+  end if;
+  if v_provider not in ('gemini', 'openai', 'anthropic') then
+    raise exception 'Неизвестный ИИ-сервис.' using errcode = '22023';
+  end if;
+
+  delete from public.ai_keys
+   where user_id = v_user
+     and provider = v_provider;
+end;
+$$;
+
 create or replace function public.get_ai_settings_status()
 returns table (
   provider text,
@@ -458,9 +484,11 @@ $$;
 
 revoke all on function public.save_ai_settings(text, text) from public, anon;
 revoke all on function public.save_ai_key(text, text) from public, anon;
+revoke all on function public.delete_ai_key(text) from public, anon;
 revoke all on function public.get_ai_settings_status() from public, anon;
 grant execute on function public.save_ai_settings(text, text) to authenticated;
 grant execute on function public.save_ai_key(text, text) to authenticated;
+grant execute on function public.delete_ai_key(text) to authenticated;
 grant execute on function public.get_ai_settings_status() to authenticated;
 
 -- Расписание тренировок по дням недели (1 = понедельник ... 7 = воскресенье).

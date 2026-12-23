@@ -7,12 +7,13 @@ import { CoachPage } from './pages/CoachPage';
 import { FoodPage } from './pages/FoodPage';
 import { GymPage } from './pages/GymPage';
 import { ProgressPage } from './pages/ProgressPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { TodayPage } from './pages/TodayPage';
 import type { AppTab } from './types/database';
 
 export default function App() {
-  const { session, loading } = useApp();
+  const { session, loading, recoveryMode } = useApp();
   const [activeTab, setActiveTab] = useState<AppTab>('today');
   const [showSettings, setShowSettings] = useState(false);
 
@@ -21,6 +22,15 @@ export default function App() {
       <div className="min-h-screen flex items-center justify-center bg-bg">
         <div className="text-xl font-extrabold tracking-widest text-text">AGV</div>
       </div>
+    );
+  }
+
+  if (recoveryMode) {
+    return (
+      <>
+        <Toast />
+        <ResetPasswordPage />
+      </>
     );
   }
 

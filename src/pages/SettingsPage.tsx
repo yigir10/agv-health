@@ -1,14 +1,16 @@
-import { ArrowLeft, Download, LogOut, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Download, LogOut, Plus, Trash2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import {
+  checkAiKey,
+  deleteAiKey,
   loadAiSettingsStatus,
   saveAiKey,
   saveAiSettings,
   type AiProvider,
   type AiSettingsStatus,
 } from '../lib/aiFood';
-import { exportAllDataJSON, exportWeightAndFoodCSV } from '../lib/exportData';
+import { exportAllDataJSON, exportWeightAndFoodCSV, importAllDataJSON } from '../lib/exportData';
 import { parseNum, round1 } from '../lib/numbers';
 import { supabase } from '../lib/supabase';
 import { THEME_OPTIONS } from '../lib/theme';
@@ -31,7 +33,7 @@ const AI_DEFAULT_MODELS: Record<AiProvider, string> = {
 };
 
 export function SettingsPage({ onBack }: SettingsPageProps) {
-  const { user, profile, updateProfile, signOut, showToast } = useApp();
+  const { user, profile, updateProfile, signOut, showToast, refreshProfile, dataVersion } = useApp();
 
   const [kcal, setKcal] = useState(String(profile?.kcal_goal ?? 2200));
   const [fat, setFat] = useState(String(profile?.fat_goal ?? 70));
@@ -74,6 +76,9 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const [aiApiKey, setAiApiKey] = useState('');
   const [aiLoading, setAiLoading] = useState(true);
   const [aiSaving, setAiSaving] = useState(false);
+  const [aiChecking, setAiChecking] = useState(false);
+  const [aiDeletingKey, setAiDeletingKey] = useState(false);
+  const [importing, setImporting] = useState(false);
 
   const loadRefs = useCallback(async () => {
     if (!user) return;
@@ -87,7 +92,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
   useEffect(() => {
     void loadRefs();
-  }, [loadRefs]);
+  }, [loadRefs, dataVersion]);
 
   const loadAi = useCallback(async () => {
     setAiLoading(true);
@@ -105,7 +110,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
   useEffect(() => {
     if (user) void loadAi();
-  }, [user, loadAi]);
+  }, [user, loadAi, dataVersion]);
 
   const saveAiConfig = async () => {
     const key = aiApiKey.trim();
@@ -143,6 +148,33 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     }
   };
 
+  const checkAi = async () => {
+    setAiChecking(true);
+    try {
+      await checkAiKey(aiProvider);
+      showToast('Ключ ИИ работает', 'ok');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Ключ ИИ не прошёл проверку', 'error');
+    } finally {
+      setAiChecking(false);
+    }
+  };
+
+  const removeAiKey = async () => {
+    if (!window.confirm(`Удалить сохранённый ключ для «${AI_PROVIDER_LABELS[aiProvider]}»?`)) return;
+    setAiDeletingKey(true);
+    try {
+      await deleteAiKey(aiProvider);
+      setAiApiKey('');
+      await loadAi();
+      showToast('Ключ ИИ удалён', 'ok');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Не удалось удалить ключ ИИ', 'error');
+    } finally {
+      setAiDeletingKey(false);
+    }
+  };
+
   const saveProfile = async () => {
     setSavingProfile(true);
     const ageNum = age.trim() === '' ? null : Math.max(10, Math.min(120, Math.round(parseNum(age))));
@@ -162,15 +194,27 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
   const saveGoals = async () => {
     setSaving(true);
+    const kcalVal = Math.min(10000, Math.max(500, Math.round(parseNum(kcal))));
+    const fatVal = Math.min(400, Math.max(0, Math.round(parseNum(fat))));
+    const restVal = Math.max(15, Math.min(600, Math.round(parseNum(rest))));
+    const proteinVal = Math.min(10, Math.max(0, round1(parseNum(proteinPerKg))));
+    const carbsVal = Math.min(20, Math.max(0, round1(parseNum(carbsPerKg))));
     const ok = await updateProfile({
-      kcal_goal: Math.max(500, Math.round(parseNum(kcal))),
-      fat_goal: Math.max(0, Math.round(parseNum(fat))),
-      rest_seconds: Math.max(15, Math.min(600, Math.round(parseNum(rest)))),
-      protein_per_kg: Math.min(10, Math.max(0, round1(parseNum(proteinPerKg)))),
-      carbs_per_kg: Math.min(20, Math.max(0, round1(parseNum(carbsPerKg)))),
+      kcal_goal: kcalVal,
+      fat_goal: fatVal,
+      rest_seconds: restVal,
+      protein_per_kg: proteinVal,
+      carbs_per_kg: carbsVal,
     });
     setSaving(false);
-    if (ok) showToast('Цели сохранены', 'ok');
+    if (ok === true) {
+      setKcal(String(kcalVal));
+      setFat(String(fatVal));
+      setRest(String(restVal));
+      setProteinPerKg(String(proteinVal));
+      setCarbsPerKg(String(carbsVal));
+      showToast('Цели сохранены', 'ok');
+    }
   };
 
   const selectTheme = async (theme: AccentTheme) => {
@@ -195,15 +239,72 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   };
 
   const deleteExercise = async (id: string) => {
-    if (!window.confirm('Удалить упражнение?')) return;
-    await supabase.from('exercises').delete().eq('id', id);
+    if (!user) return;
+    const [setsRes, itemsRes] = await Promise.all([
+      supabase.from('workout_sets').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('exercise_id', id),
+      supabase.from('workout_template_items').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('exercise_id', id),
+    ]);
+    if (setsRes.error || itemsRes.error) {
+      showToast('Не удалось проверить использование упражнения', 'error');
+      return;
+    }
+    const setsCount = setsRes.count ?? 0;
+    const itemsCount = itemsRes.count ?? 0;
+    let message = 'Удалить упражнение?';
+    if (setsCount > 0 && itemsCount > 0) {
+      message = `Упражнение есть в истории тренировок (подходов: ${setsCount}) и в шаблонах (${itemsCount} шт.). При удалении эти подходы и пункты шаблонов будут удалены безвозвратно. Удалить?`;
+    } else if (setsCount > 0) {
+      message = `Упражнение есть в истории тренировок (подходов: ${setsCount}). При удалении история этих подходов будет удалена безвозвратно. Удалить?`;
+    } else if (itemsCount > 0) {
+      message = `Упражнение используется в шаблонах тренировок (${itemsCount} шт.). При удалении оно исчезнет из шаблонов. Удалить?`;
+    }
+    if (!window.confirm(message)) return;
+    const { error } = await supabase.from('exercises').delete().eq('id', id).eq('user_id', user.id);
+    if (error) {
+      showToast('Не удалось удалить упражнение', 'error');
+      return;
+    }
     setExercises((prev) => prev.filter((e) => e.id !== id));
+    showToast('Упражнение удалено', 'info');
   };
 
   const deleteFood = async (id: string) => {
+    if (!user) return;
     if (!window.confirm('Удалить продукт из своей базы?')) return;
-    await supabase.from('foods').delete().eq('id', id);
+    const { error } = await supabase.from('foods').delete().eq('id', id).eq('user_id', user.id);
+    if (error) {
+      showToast('Не удалось удалить продукт', 'error');
+      return;
+    }
     setFoods((prev) => prev.filter((f) => f.id !== id));
+    showToast('Продукт удалён', 'info');
+  };
+
+  const importBackup = async (file: File) => {
+    if (!user) return;
+    if (
+      !window.confirm(
+        'Импортировать данные из файла? Записи из файла добавятся или обновятся; данные, которых нет в файле, останутся.',
+      )
+    ) {
+      return;
+    }
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const result = await importAllDataJSON(user.id, text);
+      await refreshProfile();
+      await loadRefs();
+      await loadAi();
+      showToast(
+        result.imported > 0 ? `Импортировано записей: ${result.imported}` : 'Данные из файла применены',
+        'ok',
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Не удалось импортировать бэкап', 'error');
+    } finally {
+      setImporting(false);
+    }
   };
 
   return (
@@ -501,6 +602,26 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
             Ключ для сервиса «{AI_PROVIDER_LABELS[aiProvider]}» сохранён. Чтобы заменить — вставь новый ниже.
           </p>
         )}
+        {aiStatus?.saved_providers?.includes(aiProvider) && (
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              className="btn-secondary w-full text-sm"
+              disabled={aiChecking || aiDeletingKey}
+              onClick={() => void checkAi()}
+            >
+              {aiChecking ? 'Проверяю...' : 'Проверить ключ'}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary w-full text-sm text-danger border-danger/40"
+              disabled={aiChecking || aiDeletingKey}
+              onClick={() => void removeAiKey()}
+            >
+              {aiDeletingKey ? 'Удаляю...' : 'Удалить ключ'}
+            </button>
+          </div>
+        )}
         <label className="block text-xs text-muted">
           {aiStatus?.saved_providers?.includes(aiProvider)
             ? 'Новый API-ключ (необязательно)'
@@ -628,6 +749,20 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         >
           <Download className="w-4 h-4" /> Скачать вес и еду (CSV)
         </button>
+        <label className={`btn-secondary w-full cursor-pointer ${importing ? 'opacity-60 pointer-events-none' : ''}`}>
+          <Upload className="w-4 h-4" /> {importing ? 'Импортирую...' : 'Загрузить бэкап (JSON)'}
+          <input
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            disabled={importing}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void importBackup(file);
+            }}
+          />
+        </label>
       </section>
 
       {/* Выход */}

@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -28,8 +29,11 @@ interface AppContextValue {
   showToast: (message: string, tone?: 'info' | 'ok' | 'error') => void;
   refreshProfile: () => Promise<void>;
   updateProfile: (patch: Partial<Omit<Profile, 'user_id' | 'updated_at'>>) => Promise<boolean>;
+  updatePassword: (password: string) => Promise<boolean>;
   syncNow: () => Promise<void>;
   signOut: () => Promise<void>;
+  dataVersion: number;
+  recoveryMode: boolean;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -41,6 +45,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
   const [pendingSync, setPendingSync] = useState(() => getQueueCount());
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [dataVersion, setDataVersion] = useState(0);
+  const [recoveryMode, setRecoveryMode] = useState(false);
+
+  const profileRef = useRef<Profile | null>(profile);
+  profileRef.current = profile;
 
   const showToast = useCallback((message: string, tone: 'info' | 'ok' | 'error' = 'info') => {
     setToast({ message, tone });
@@ -108,10 +117,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLoading(false);
     });
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession ?? null);
+      if (event === 'PASSWORD_RECOVERY') setRecoveryMode(true);
       if (!nextSession) {
         setProfile(null);
+        setRecoveryMode(false);
       }
     });
 
@@ -134,6 +145,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         setIsOnline(navigator.onLine);
+        setDataVersion((v) => v + 1);
         void syncNow();
       }
     };
@@ -151,6 +163,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const updateProfile = useCallback(
     async (patch: Partial<Omit<Profile, 'user_id' | 'updated_at'>>): Promise<boolean> => {
       if (!session?.user) return false;
+      const prevProfile = profileRef.current;
+      const prevTheme = loadSavedTheme();
       if (patch.theme) {
         applyTheme(patch.theme);
       }
@@ -163,6 +177,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         .single();
 
       if (error) {
+        setProfile(prevProfile);
+        if (patch.theme) applyTheme(prevTheme);
         showToast('Не удалось сохранить настройки', 'error');
         return false;
       }
@@ -172,6 +188,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setProfile(p);
         applyTheme(p.theme);
       }
+      return true;
+    },
+    [session?.user, showToast],
+  );
+
+  const updatePassword = useCallback(
+    async (password: string): Promise<boolean> => {
+      if (!session?.user) return false;
+      if (password.length < 6) {
+        showToast('Пароль должен быть не короче 6 символов', 'info');
+        return false;
+      }
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) {
+        showToast(error.message || 'Не удалось обновить пароль', 'error');
+        return false;
+      }
+      setRecoveryMode(false);
+      showToast('Пароль обновлён', 'ok');
       return true;
     },
     [session?.user, showToast],
@@ -196,8 +231,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         showToast,
         refreshProfile,
         updateProfile,
+        updatePassword,
         syncNow,
         signOut,
+        dataVersion,
+        recoveryMode,
       }}
     >
       {children}

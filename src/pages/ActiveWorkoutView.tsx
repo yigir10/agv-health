@@ -33,6 +33,7 @@ export function ActiveWorkoutView({
 
   // Таймер отдыха
   const defaultRest = profile?.rest_seconds ?? 90;
+  const [restEndsAt, setRestEndsAt] = useState<number | null>(null);
   const [restLeft, setRestLeft] = useState<number | null>(null);
 
   useEffect(() => {
@@ -40,18 +41,35 @@ export function ActiveWorkoutView({
   }, [draft]);
 
   useEffect(() => {
-    if (restLeft === null) return;
-    if (restLeft <= 0) {
-      if (typeof navigator.vibrate === 'function') {
-        navigator.vibrate([120, 60, 120]);
-      }
+    if (restEndsAt === null) {
       setRestLeft(null);
-      showToast('Отдых окончен', 'info');
       return;
     }
-    const id = window.setTimeout(() => setRestLeft((prev) => (prev === null ? null : prev - 1)), 1000);
-    return () => window.clearTimeout(id);
-  }, [restLeft, showToast]);
+    let finished = false;
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((restEndsAt - Date.now()) / 1000));
+      setRestLeft(left);
+      if (left <= 0 && !finished) {
+        finished = true;
+        if (typeof navigator.vibrate === 'function') {
+          navigator.vibrate([120, 60, 120]);
+        }
+        setRestEndsAt(null);
+        setRestLeft(null);
+        showToast('Отдых окончен', 'info');
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 250);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') tick();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [restEndsAt, showToast]);
 
   // Загружаем подсказки «прошлый раз» для каждого упражнения в тренировке
   useEffect(() => {
@@ -109,7 +127,7 @@ export function ActiveWorkoutView({
     const nextDone = !current.completed;
     updateSet(exIdx, setIdx, { completed: nextDone });
     if (nextDone) {
-      setRestLeft(defaultRest);
+      setRestEndsAt(Date.now() + defaultRest * 1000);
       if (typeof navigator.vibrate === 'function') {
         navigator.vibrate(25);
       }
@@ -139,6 +157,11 @@ export function ActiveWorkoutView({
   };
 
   const removeSet = (exIdx: number, setIdx: number) => {
+    const target = draft.exercises[exIdx]?.sets[setIdx];
+    if (!target) return;
+    if (target.completed || target.weight.trim() !== '' || target.reps.trim() !== '') {
+      if (!window.confirm('Удалить подход?')) return;
+    }
     setDraft((prev) => ({
       ...prev,
       exercises: prev.exercises.map((ex, i) =>
@@ -354,7 +377,7 @@ export function ActiveWorkoutView({
       </div>
 
       {/* Плавающий таймер отдыха */}
-      {restLeft !== null && (
+      {restEndsAt !== null && restLeft !== null && (
         <div className="fixed bottom-4 inset-x-4 z-50 max-w-lg mx-auto pb-safe">
           <div className="bg-surface-2 border border-accent rounded-2xl px-4 py-3 flex items-center justify-between gap-2">
             <div>
@@ -365,21 +388,24 @@ export function ActiveWorkoutView({
               <button
                 type="button"
                 className="btn-secondary min-h-[40px] px-3 text-sm tabular-nums"
-                onClick={() => setRestLeft((prev) => Math.max(0, (prev ?? 0) - 15))}
+                onClick={() => setRestEndsAt((prev) => (prev === null ? null : prev - 15000))}
               >
                 −15с
               </button>
               <button
                 type="button"
                 className="btn-secondary min-h-[40px] px-3 text-sm tabular-nums"
-                onClick={() => setRestLeft((prev) => (prev ?? 0) + 15)}
+                onClick={() => setRestEndsAt((prev) => (prev === null ? Date.now() + 15000 : prev + 15000))}
               >
                 +15с
               </button>
               <button
                 type="button"
                 className="btn-primary min-h-[40px] px-3 text-sm"
-                onClick={() => setRestLeft(null)}
+                onClick={() => {
+                  setRestEndsAt(null);
+                  setRestLeft(null);
+                }}
               >
                 Пропустить
               </button>

@@ -22,10 +22,10 @@ export async function loadCoachMessages(): Promise<CoachMessage[]> {
   const { data, error } = await supabase
     .from('coach_messages')
     .select('*')
-    .order('created_at', { ascending: true })
+    .order('created_at', { ascending: false })
     .limit(200);
   if (error) throw new Error(error.message || 'Не удалось загрузить чат.');
-  return (data ?? []) as CoachMessage[];
+  return ((data ?? []) as CoachMessage[]).reverse();
 }
 
 export async function clearCoachMessages(): Promise<void> {
@@ -56,6 +56,14 @@ export async function addMemory(content: string): Promise<void> {
   if (!userData.user) throw new Error('Требуется авторизация.');
   const item = content.trim().slice(0, 300);
   if (!item) throw new Error('Введи факт для памяти.');
+
+  const { count, error: countError } = await supabase
+    .from('coach_memories')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', userData.user.id);
+  if (countError) throw new Error(countError.message || 'Не удалось проверить память.');
+  if ((count ?? 0) >= 50) throw new Error('В памяти уже 50 фактов — удали лишние, чтобы добавить новый.');
+
   const { error } = await supabase.from('coach_memories').insert({
     user_id: userData.user.id,
     content: item,

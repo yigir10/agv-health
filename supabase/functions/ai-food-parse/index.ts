@@ -7,10 +7,11 @@ const corsHeaders = {
 };
 
 interface RequestBody {
-  mode: 'meal' | 'label';
+  mode: 'meal' | 'label' | 'check';
   text?: string;
   imageBase64?: string;
   mimeType?: string;
+  provider?: string;
 }
 
 interface ParsedItem {
@@ -227,6 +228,42 @@ function parseAiJson(rawText: string): unknown {
   throw lastErr instanceof Error ? lastErr : new Error('invalid JSON');
 }
 
+async function checkProviderKey(
+  provider: string,
+  apiKey: string,
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  try {
+    let res: Response;
+    if (provider === 'openai') {
+      res = await fetch('https://api.openai.com/v1/models', {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
+    } else if (provider === 'anthropic') {
+      res = await fetch('https://api.anthropic.com/v1/models', {
+        headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+      });
+    } else {
+      res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+      );
+    }
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: 422,
+        error: `Ключ ИИ не прошёл проверку (сервис ответил с кодом ${res.status}). Проверь ключ и сохрани его заново.`,
+      };
+    }
+    return { ok: true };
+  } catch {
+    return {
+      ok: false,
+      status: 502,
+      error: 'Не удалось связаться с сервисом ИИ для проверки ключа. Проверь интернет и попробуй ещё раз.',
+    };
+  }
+}
+
 async function requestAiText(
   provider: string,
   apiKey: string,
@@ -265,7 +302,8 @@ async function callGemini(
     }),
   });
   if (!res.ok) {
-    throw new Error(`Gemini error (${res.status}): ${await res.text()}`);
+    const detail = (await res.text()).replaceAll(apiKey, '***');
+    throw new Error(`Gemini error (${res.status}): ${detail}`);
   }
   const data = (await res.json()) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
@@ -300,7 +338,8 @@ async function callOpenAI(
     }),
   });
   if (!res.ok) {
-    throw new Error(`OpenAI error (${res.status}): ${await res.text()}`);
+    const detail = (await res.text()).replaceAll(apiKey, '***');
+    throw new Error(`OpenAI error (${res.status}): ${detail}`);
   }
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
@@ -338,7 +377,8 @@ async function callAnthropic(
     }),
   });
   if (!res.ok) {
-    throw new Error(`Anthropic error (${res.status}): ${await res.text()}`);
+    const detail = (await res.text()).replaceAll(apiKey, '***');
+    throw new Error(`Anthropic error (${res.status}): ${detail}`);
   }
   const data = (await res.json()) as {
     content?: Array<{ type?: string; text?: string }>;
@@ -374,9 +414,29 @@ Deno.serve(async (req) => {
       });
     }
 
+    let body: RequestBody;
+    try {
+      body = (await req.json()) as RequestBody;
+    } catch {
+      return new Response(JSON.stringify({ error: 'Некорректный запрос.' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     let provider = (Deno.env.get('AI_PROVIDER') ?? 'gemini').toLowerCase();
     let apiKey = Deno.env.get('AI_API_KEY') ?? '';
     let customModel = Deno.env.get('AI_MODEL') ?? '';
+
+    const requestedProvider =
+      typeof body.provider === 'string' ? body.provider.toLowerCase().trim() : '';
+    const explicitProvider =
+      requestedProvider === 'gemini' ||
+      requestedProvider === 'openai' ||
+      requestedProvider === 'anthropic'
+        ? requestedProvider
+        : '';
+    if (explicitProvider) provider = explicitProvider;
 
     const serviceKey = getServiceKey();
     if (serviceKey) {
@@ -394,8 +454,15 @@ Deno.serve(async (req) => {
       }
       if (savedSettings) {
         const row = savedSettings as AiSettingsRow;
-        provider = (row.provider || 'gemini').toLowerCase();
-        if (row.model) customModel = row.model;
+        if (explicitProvider) {
+          provider = explicitProvider;
+          if (row.provider && row.provider.toLowerCase() === explicitProvider && row.model) {
+            customModel = row.model;
+          }
+        } else {
+          provider = (row.provider || 'gemini').toLowerCase();
+          if (row.model) customModel = row.model;
+        }
       }
 
       const { data: savedKey, error: keyErr } = await adminClient
@@ -425,7 +492,20 @@ Deno.serve(async (req) => {
       );
     }
 
-    const body = (await req.json()) as RequestBody;
+    if (body.mode === 'check') {
+      const checkResult = await checkProviderKey(provider, apiKey);
+      if (!checkResult.ok) {
+        return new Response(JSON.stringify({ error: checkResult.error }), {
+          status: checkResult.status,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true, provider }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     if (!body.text?.trim() && !body.imageBase64) {
       return new Response(
         JSON.stringify({ error: 'Добавь текст описания или фотографию.' }),

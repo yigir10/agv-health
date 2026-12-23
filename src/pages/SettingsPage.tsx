@@ -12,6 +12,15 @@ import {
 } from '../lib/aiFood';
 import { exportAllDataJSON, exportWeightAndFoodCSV, importAllDataJSON } from '../lib/exportData';
 import { parseNum, round1 } from '../lib/numbers';
+import { cachedFetch } from '../lib/offlineCache';
+import {
+  currentTimezone,
+  disablePush,
+  enablePush,
+  hasPushSubscription,
+  isPushSupported,
+  notificationPermission,
+} from '../lib/push';
 import { supabase } from '../lib/supabase';
 import { THEME_OPTIONS } from '../lib/theme';
 import type { AccentTheme, Exercise, FoodItem } from '../types/database';
@@ -52,6 +61,17 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   );
   const [savingProfile, setSavingProfile] = useState(false);
 
+  const [remWorkout, setRemWorkout] = useState(
+    profile?.reminder_workout_time ? profile.reminder_workout_time.slice(0, 5) : '',
+  );
+  const [remWeigh, setRemWeigh] = useState(
+    profile?.reminder_weigh_time ? profile.reminder_weigh_time.slice(0, 5) : '',
+  );
+  const [savingReminders, setSavingReminders] = useState(false);
+  const [pushSupported] = useState(() => isPushSupported());
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+
   useEffect(() => {
     if (!profile) return;
     setName(profile.display_name ?? '');
@@ -60,7 +80,20 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     setHeight(profile.height_cm != null ? String(profile.height_cm) : '');
     setGoal(profile.goal ?? '');
     setTargetWeight(profile.target_weight_kg != null ? String(profile.target_weight_kg) : '');
+    setRemWorkout(profile.reminder_workout_time ? profile.reminder_workout_time.slice(0, 5) : '');
+    setRemWeigh(profile.reminder_weigh_time ? profile.reminder_weigh_time.slice(0, 5) : '');
   }, [profile?.updated_at]);
+
+  useEffect(() => {
+    if (!user || !pushSupported) return;
+    let cancelled = false;
+    void hasPushSubscription().then((subscribed) => {
+      if (!cancelled) setPushSubscribed(subscribed);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, pushSupported, dataVersion]);
 
   const proteinGoal = profile?.protein_goal ?? 150;
   const carbsGoal = profile?.carbs_goal ?? 240;
@@ -83,11 +116,15 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const loadRefs = useCallback(async () => {
     if (!user) return;
     const [exRes, foodRes] = await Promise.all([
-      supabase.from('exercises').select('*').eq('user_id', user.id).order('name'),
-      supabase.from('foods').select('*').eq('user_id', user.id).order('name').limit(100),
+      cachedFetch<Exercise[]>(user.id, 'settings_exercises', () =>
+        supabase.from('exercises').select('*').eq('user_id', user.id).order('name'),
+      ),
+      cachedFetch<FoodItem[]>(user.id, 'settings_foods', () =>
+        supabase.from('foods').select('*').eq('user_id', user.id).order('name').limit(100),
+      ),
     ]);
-    if (exRes.data) setExercises(exRes.data as Exercise[]);
-    if (foodRes.data) setFoods(foodRes.data as FoodItem[]);
+    if (exRes.data) setExercises(exRes.data);
+    if (foodRes.data) setFoods(foodRes.data);
   }, [user]);
 
   useEffect(() => {
@@ -220,6 +257,51 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const selectTheme = async (theme: AccentTheme) => {
     await updateProfile({ theme });
   };
+
+  const togglePush = async () => {
+    if (!user) return;
+    setPushBusy(true);
+    try {
+      if (pushSubscribed) {
+        await disablePush();
+        setPushSubscribed(false);
+        showToast('Напоминания на этом устройстве выключены', 'info');
+      } else {
+        if (!navigator.onLine) {
+          showToast('Для включения напоминаний нужен интернет', 'info');
+          return;
+        }
+        await enablePush();
+        setPushSubscribed(true);
+        showToast('Напоминания включены на этом устройстве', 'ok');
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Не удалось изменить настройку напоминаний',
+        'error',
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const saveReminders = async () => {
+    if (!user) return;
+    if (!navigator.onLine) {
+      showToast('Для сохранения времени напоминаний нужен интернет', 'info');
+      return;
+    }
+    setSavingReminders(true);
+    const ok = await updateProfile({
+      reminder_workout_time: remWorkout ? remWorkout.slice(0, 5) : null,
+      reminder_weigh_time: remWeigh ? remWeigh.slice(0, 5) : null,
+      timezone: currentTimezone(),
+    });
+    setSavingReminders(false);
+    if (ok) showToast('Время напоминаний сохранено', 'ok');
+  };
+
+  const pushPermission = notificationPermission();
 
   const addExercise = async () => {
     if (!user || !newExName.trim()) return;
@@ -434,6 +516,69 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           onClick={() => void saveProfile()}
         >
           {savingProfile ? 'Сохранение…' : 'Сохранить профиль'}
+        </button>
+      </section>
+
+      {/* Напоминания */}
+      <section className="card space-y-3">
+        <h2 className="text-sm font-semibold">Напоминания</h2>
+        <p className="text-xs text-muted">
+          Приходят на это устройство в установленное приложение. На iPhone нужна iOS 16.4+ и
+          приложение, добавленное на экран «Домой».
+        </p>
+        {!pushSupported ? (
+          <p className="text-xs text-muted">
+            Этот браузер не поддерживает push-уведомления. Открой AGV HEALTH как установленное
+            приложение на телефоне.
+          </p>
+        ) : pushPermission === 'denied' ? (
+          <p className="text-xs text-muted">
+            Уведомления запрещены в настройках телефона или браузера — разреши их для AGV HEALTH.
+          </p>
+        ) : null}
+        <button
+          type="button"
+          className={pushSubscribed ? 'btn-secondary w-full' : 'btn-primary w-full'}
+          disabled={pushBusy || !pushSupported}
+          onClick={() => void togglePush()}
+        >
+          {pushBusy
+            ? '...'
+            : pushSubscribed
+              ? 'Выключить напоминания на этом устройстве'
+              : 'Включить напоминания на этом устройстве'}
+        </button>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="space-y-1.5">
+            <span className="text-xs text-muted">Тренировка</span>
+            <input
+              type="time"
+              className="field tabular-nums"
+              value={remWorkout}
+              onChange={(e) => setRemWorkout(e.target.value)}
+            />
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-xs text-muted">Взвешивание</span>
+            <input
+              type="time"
+              className="field tabular-nums"
+              value={remWeigh}
+              onChange={(e) => setRemWeigh(e.target.value)}
+            />
+          </label>
+        </div>
+        <p className="text-[11px] text-muted">
+          Пустое поле — без напоминания. О тренировке напомним только в дни, когда в расписании
+          есть тренировка; о взвешивании — если вес за этот день ещё не записан.
+        </p>
+        <button
+          type="button"
+          className="btn-primary w-full"
+          disabled={savingReminders}
+          onClick={() => void saveReminders()}
+        >
+          {savingReminders ? 'Сохранение…' : 'Сохранить время напоминаний'}
         </button>
       </section>
 

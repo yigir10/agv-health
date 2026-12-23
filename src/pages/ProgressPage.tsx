@@ -22,6 +22,8 @@ import {
   todayISO,
 } from '../lib/dates';
 import { fmtNum, parseNum, round1 } from '../lib/numbers';
+import { cachedFetch } from '../lib/offlineCache';
+import { getQueuedFoods, getQueuedWeights, getQueuedWorkouts } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
 import type { Exercise, FoodLog, WeightLog, Workout, WorkoutSet } from '../types/database';
 
@@ -66,41 +68,114 @@ export function ProgressPage() {
 
   const loadData = useCallback(async () => {
     if (!user) return;
+    const cutoff30 = addDaysISO(todayISO(), -29);
     const [wRes, exRes, sRes, foodRes, workoutRes] = await Promise.all([
-      supabase.from('weight_logs').select('*').eq('user_id', user.id).order('log_date'),
-      supabase.from('exercises').select('*').eq('user_id', user.id).order('name'),
-      supabase
-        .from('workout_sets')
-        .select('*')
-        .eq('user_id', user.id)
-        .eq('completed', true)
-        .order('created_at'),
-      supabase
-        .from('food_logs')
-        .select('*')
-        .eq('user_id', user.id)
-        .gte('log_date', addDaysISO(todayISO(), -29))
-        .order('log_date'),
-      supabase
-        .from('workouts')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('finished_at', { ascending: false })
-        .limit(60),
+      cachedFetch<WeightLog[]>(user.id, 'progress_weights', () =>
+        supabase.from('weight_logs').select('*').eq('user_id', user.id).order('log_date'),
+      ),
+      cachedFetch<Exercise[]>(user.id, 'progress_exercises', () =>
+        supabase.from('exercises').select('*').eq('user_id', user.id).order('name'),
+      ),
+      cachedFetch<WorkoutSet[]>(user.id, 'progress_sets', () =>
+        supabase
+          .from('workout_sets')
+          .select('*')
+          .eq('user_id', user.id)
+          .eq('completed', true)
+          .order('created_at'),
+      ),
+      cachedFetch<FoodLog[]>(user.id, 'progress_food_logs', () =>
+        supabase
+          .from('food_logs')
+          .select('*')
+          .eq('user_id', user.id)
+          .gte('log_date', cutoff30)
+          .order('log_date'),
+      ),
+      cachedFetch<Workout[]>(user.id, 'progress_workouts', () =>
+        supabase
+          .from('workouts')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('finished_at', { ascending: false })
+          .limit(60),
+      ),
     ]);
 
-    if (wRes.data) setWeights(wRes.data as WeightLog[]);
-    if (exRes.data) setExercises(exRes.data as Exercise[]);
-    if (sRes.data) {
-      const sData = sRes.data as WorkoutSet[];
-      setSets(sData);
-      const usedIds = Array.from(new Set(sData.map((x) => x.exercise_id)));
+    const queuedWeights = getQueuedWeights(user.id);
+    if (wRes.data || queuedWeights.length > 0) {
+      const queuedDates = new Set(queuedWeights.map((q) => q.log_date));
+      const mergedWeights: WeightLog[] = [
+        ...(wRes.data ?? []).filter((w) => !queuedDates.has(w.log_date)),
+        ...queuedWeights.map((q) => ({
+          id: `queued-${q.log_date}`,
+          user_id: q.user_id,
+          log_date: q.log_date,
+          weight_kg: q.weight_kg,
+          created_at: '',
+        })),
+      ].sort((a, b) => a.log_date.localeCompare(b.log_date));
+      setWeights(mergedWeights);
+    }
+    if (exRes.data) setExercises(exRes.data);
+
+    const queuedWorkouts = getQueuedWorkouts(user.id);
+    const queuedSetRows: WorkoutSet[] = queuedWorkouts.flatMap((w) =>
+      w.sets.map((s) => ({
+        id: s.id,
+        user_id: s.user_id,
+        workout_id: s.workout_id,
+        exercise_id: s.exercise_id,
+        set_number: s.set_number,
+        weight: s.weight,
+        reps: s.reps,
+        completed: s.completed,
+        created_at: w.finished_at,
+      })),
+    );
+    if (sRes.data || queuedSetRows.length > 0) {
+      const queuedSetIds = new Set(queuedSetRows.map((s) => s.id));
+      const mergedSets = [
+        ...(sRes.data ?? []).filter((s) => !queuedSetIds.has(s.id)),
+        ...queuedSetRows,
+      ];
+      setSets(mergedSets);
+      const usedIds = Array.from(new Set(mergedSets.map((x) => x.exercise_id)));
       if (usedIds.length > 0 && !selectedExId) {
         setSelectedExId(usedIds[0]);
       }
     }
-    if (foodRes.data) setFoodLogs(foodRes.data as FoodLog[]);
-    if (workoutRes.data) setWorkouts(workoutRes.data as Workout[]);
+
+    const queuedFoods = getQueuedFoods(user.id).filter((f) => f.log_date >= cutoff30);
+    if (foodRes.data || queuedFoods.length > 0) {
+      const queuedFoodIds = new Set(queuedFoods.map((f) => f.id));
+      setFoodLogs([
+        ...(foodRes.data ?? []).filter((f) => !queuedFoodIds.has(f.id)),
+        ...queuedFoods,
+      ]);
+    }
+
+    const queuedWorkoutRows: Workout[] = queuedWorkouts.map((w) => ({
+      id: w.id,
+      user_id: w.user_id,
+      template_id: w.template_id,
+      name: w.name,
+      started_at: w.started_at,
+      finished_at: w.finished_at,
+      created_at: w.finished_at,
+    }));
+    if (workoutRes.data || queuedWorkoutRows.length > 0) {
+      const serverWorkouts = workoutRes.data ?? [];
+      const serverIds = new Set(serverWorkouts.map((w) => w.id));
+      setWorkouts(
+        [
+          ...queuedWorkoutRows.filter((w) => !serverIds.has(w.id)),
+          ...serverWorkouts,
+        ]
+          .sort((a, b) => b.finished_at.localeCompare(a.finished_at))
+          .slice(0, 60),
+      );
+    }
   }, [user, selectedExId]);
 
   useEffect(() => {

@@ -4,7 +4,8 @@ import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
 import { formatShortDate, getWeekdayISO, todayISO, WEEKDAY_LABELS, WEEKDAY_SHORT } from '../lib/dates';
 import { safeUUID } from '../lib/numbers';
-import { loadActiveDraft } from '../lib/offlineQueue';
+import { cachedFetch } from '../lib/offlineCache';
+import { getQueuedWorkouts, loadActiveDraft } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
 import type {
   ActiveWorkoutDraft,
@@ -40,30 +41,68 @@ export function GymPage() {
   const loadGymData = useCallback(async () => {
     if (!user) return;
     const [exRes, tplRes, itemRes, wRes, schRes] = await Promise.all([
-      supabase.from('exercises').select('*').eq('user_id', user.id).order('name'),
-      supabase.from('workout_templates').select('*').eq('user_id', user.id).order('sort_order'),
-      supabase.from('workout_template_items').select('*').eq('user_id', user.id).order('sort_order'),
-      supabase
-        .from('workouts')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('finished_at', { ascending: false })
-        .limit(12),
-      supabase.from('workout_schedule').select('*').eq('user_id', user.id),
+      cachedFetch<Exercise[]>(user.id, 'gym_exercises', () =>
+        supabase.from('exercises').select('*').eq('user_id', user.id).order('name'),
+      ),
+      cachedFetch<WorkoutTemplate[]>(user.id, 'gym_templates', () =>
+        supabase
+          .from('workout_templates')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('sort_order'),
+      ),
+      cachedFetch<WorkoutTemplateItem[]>(user.id, 'gym_template_items', () =>
+        supabase
+          .from('workout_template_items')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('sort_order'),
+      ),
+      cachedFetch<Workout[]>(user.id, 'gym_history', () =>
+        supabase
+          .from('workouts')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('finished_at', { ascending: false })
+          .limit(12),
+      ),
+      cachedFetch<WorkoutSchedule[]>(user.id, 'gym_schedule', () =>
+        supabase.from('workout_schedule').select('*').eq('user_id', user.id),
+      ),
     ]);
 
-    if (exRes.data) setExercises(exRes.data as Exercise[]);
-    if (wRes.data) setHistory(wRes.data as Workout[]);
-    if (schRes.data) setSchedule(schRes.data as WorkoutSchedule[]);
+    if (exRes.data) setExercises(exRes.data);
+
+    const queuedHistory: Workout[] = getQueuedWorkouts(user.id).map((w) => ({
+      id: w.id,
+      user_id: w.user_id,
+      template_id: w.template_id,
+      name: w.name,
+      started_at: w.started_at,
+      finished_at: w.finished_at,
+      created_at: w.finished_at,
+    }));
+    const serverHistory = wRes.data ?? [];
+    const queuedIds = new Set(queuedHistory.map((w) => w.id));
+    const mergedHistory = [
+      ...queuedHistory,
+      ...serverHistory.filter((w) => !queuedIds.has(w.id)),
+    ]
+      .sort((a, b) => b.finished_at.localeCompare(a.finished_at))
+      .slice(0, 12);
+    if (wRes.data || queuedHistory.length > 0) setHistory(mergedHistory);
+    if (schRes.data) setSchedule(schRes.data);
 
     const tpls = (tplRes.data ?? []) as WorkoutTemplate[];
     const items = (itemRes.data ?? []) as WorkoutTemplateItem[];
-    setTemplates(
-      tpls.map((t) => ({
-        ...t,
-        items: items.filter((it) => it.template_id === t.id),
-      })),
-    );
+    if (tplRes.data) {
+      setTemplates(
+        tpls.map((t) => ({
+          ...t,
+          items: items.filter((it) => it.template_id === t.id),
+        })),
+      );
+    }
   }, [user]);
 
   useEffect(() => {

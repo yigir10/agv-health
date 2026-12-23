@@ -20,6 +20,8 @@ with checks(ord, obj, ok) as (
     (12, 'Таблица workout_schedule',          to_regclass('public.workout_schedule') is not null),
     (13, 'Таблица coach_messages',            to_regclass('public.coach_messages') is not null),
     (14, 'Таблица coach_memories',            to_regclass('public.coach_memories') is not null),
+    (15, 'Таблица push_config',               to_regclass('public.push_config') is not null),
+    (16, 'Таблица push_subscriptions',        to_regclass('public.push_subscriptions') is not null),
 
     -- Колонки profiles
     (20, 'profiles.protein_per_kg', exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'profiles' and c.column_name = 'protein_per_kg')),
@@ -30,6 +32,11 @@ with checks(ord, obj, ok) as (
     (25, 'profiles.height_cm',      exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'profiles' and c.column_name = 'height_cm')),
     (26, 'profiles.goal',           exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'profiles' and c.column_name = 'goal')),
     (27, 'profiles.target_weight_kg', exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'profiles' and c.column_name = 'target_weight_kg')),
+    (28, 'profiles.reminder_workout_time', exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'profiles' and c.column_name = 'reminder_workout_time')),
+    (29, 'profiles.reminder_weigh_time', exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'profiles' and c.column_name = 'reminder_weigh_time')),
+    (30, 'profiles.timezone', exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'profiles' and c.column_name = 'timezone')),
+    (31, 'profiles.reminder_workout_last_sent', exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'profiles' and c.column_name = 'reminder_workout_last_sent')),
+    (32, 'profiles.reminder_weigh_last_sent', exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'profiles' and c.column_name = 'reminder_weigh_last_sent')),
 
     -- Колонки ai_settings / coach_messages / workout_schedule
     (30, 'ai_settings.model',            exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'ai_settings' and c.column_name = 'model')),
@@ -72,6 +79,8 @@ with checks(ord, obj, ok) as (
     (83, 'RLS workout_schedule', exists (select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname = 'workout_schedule' and c.relrowsecurity)),
     (84, 'RLS coach_messages',   exists (select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname = 'coach_messages' and c.relrowsecurity)),
     (85, 'RLS coach_memories',   exists (select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname = 'coach_memories' and c.relrowsecurity)),
+    (86, 'RLS push_config',      exists (select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname = 'push_config' and c.relrowsecurity)),
+    (87, 'RLS push_subscriptions', exists (select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname = 'push_subscriptions' and c.relrowsecurity)),
 
     -- Права доступа (клиент authenticated не должен читать ai_keys/ai_settings)
     (90, 'Права authenticated: читать coach_messages',    has_table_privilege('authenticated', 'public.coach_messages', 'select')),
@@ -79,7 +88,13 @@ with checks(ord, obj, ok) as (
     (92, 'Права authenticated: писать workout_schedule',  has_table_privilege('authenticated', 'public.workout_schedule', 'insert') and has_table_privilege('authenticated', 'public.workout_schedule', 'update')),
     (93, 'Запрет authenticated на ai_keys',               not has_table_privilege('authenticated', 'public.ai_keys', 'select')),
     (94, 'Запрет authenticated на ai_settings',           not has_table_privilege('authenticated', 'public.ai_settings', 'select') and not has_table_privilege('anon', 'public.ai_settings', 'select')),
-    (95, 'Права authenticated: выполнить delete_ai_key',  has_function_privilege('authenticated', 'public.delete_ai_key(text)', 'execute') and not has_function_privilege('anon', 'public.delete_ai_key(text)', 'execute'))
+    (95, 'Права authenticated: выполнить delete_ai_key',  has_function_privilege('authenticated', 'public.delete_ai_key(text)', 'execute') and not has_function_privilege('anon', 'public.delete_ai_key(text)', 'execute')),
+    (96, 'Запрет authenticated/anon на push_config',       not has_table_privilege('authenticated', 'public.push_config', 'select') and not has_table_privilege('anon', 'public.push_config', 'select')),
+    (97, 'Запрет authenticated/anon на push_subscriptions', not has_table_privilege('authenticated', 'public.push_subscriptions', 'select') and not has_table_privilege('anon', 'public.push_subscriptions', 'select')),
+    (98, 'Права service_role на push_config',              has_table_privilege('service_role', 'public.push_config', 'select') and has_table_privilege('service_role', 'public.push_config', 'insert') and has_table_privilege('service_role', 'public.push_config', 'update')),
+    (99, 'Права service_role на push_subscriptions',       has_table_privilege('service_role', 'public.push_subscriptions', 'select') and has_table_privilege('service_role', 'public.push_subscriptions', 'insert') and has_table_privilege('service_role', 'public.push_subscriptions', 'update') and has_table_privilege('service_role', 'public.push_subscriptions', 'delete')),
+    (100, 'Расширение pg_cron (для напоминаний)',          exists (select 1 from pg_extension where extname = 'pg_cron')),
+    (101, 'Расширение pg_net (для напоминаний)',           exists (select 1 from pg_extension where extname = 'pg_net'))
   ) as v(ord, obj, ok)
 )
 select lpad(ord::text, 2, '0') as n,

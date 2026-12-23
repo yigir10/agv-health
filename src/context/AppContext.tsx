@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { flushOfflineQueue, getQueueCount } from '../lib/offlineQueue';
+import { readCache, saveCache } from '../lib/offlineCache';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { applyTheme, loadSavedTheme } from '../lib/theme';
 import type { Profile } from '../types/database';
@@ -66,31 +67,48 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshProfile = useCallback(async () => {
-    if (!isSupabaseConfigured || !session?.user) return;
+    const uid = session?.user?.id;
+    if (!isSupabaseConfigured || !uid) return;
+    const applyCachedProfile = () => {
+      const cached = readCache<Profile>(uid, 'profile');
+      if (cached) {
+        setProfile(cached);
+        applyTheme(cached.theme);
+      }
+    };
+    if (!navigator.onLine) {
+      applyCachedProfile();
+      return;
+    }
     const { data, error } = await supabase
       .from('profiles')
       .select('*')
-      .eq('user_id', session.user.id)
+      .eq('user_id', uid)
       .maybeSingle();
 
-    if (error) return;
+    if (error) {
+      applyCachedProfile();
+      return;
+    }
     if (data) {
       const p = data as Profile;
       setProfile(p);
       applyTheme(p.theme);
+      saveCache(uid, 'profile', p);
     } else {
       const { data: created } = await supabase
         .from('profiles')
-        .upsert({ user_id: session.user.id }, { onConflict: 'user_id' })
+        .upsert({ user_id: uid }, { onConflict: 'user_id' })
         .select('*')
         .single();
       if (created) {
         const p = created as Profile;
         setProfile(p);
         applyTheme(p.theme);
+        saveCache(uid, 'profile', p);
       }
     }
-  }, [session?.user]);
+  }, [session?.user?.id]);
 
   const syncNow = useCallback(async () => {
     const uid = session?.user?.id;
@@ -101,6 +119,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const { synced, remaining } = await flushOfflineQueue(uid);
     setPendingSync(remaining);
     if (synced > 0) {
+      setDataVersion((v) => v + 1);
       await refreshProfile();
       showToast(`Синхронизировано записей: ${synced}`, 'ok');
     }
@@ -187,6 +206,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const p = data as Profile;
         setProfile(p);
         applyTheme(p.theme);
+        saveCache(session.user.id, 'profile', p);
       }
       return true;
     },

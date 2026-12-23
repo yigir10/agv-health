@@ -4,7 +4,15 @@ import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
 import { addDaysISO, computeWeightTrend, formatRuDate, getWeekdayISO, todayISO, WEEKDAY_LABELS } from '../lib/dates';
 import { fmtNum, parseNum, round1 } from '../lib/numbers';
-import { enqueueWeight, loadActiveDraft } from '../lib/offlineQueue';
+import { cachedFetch, readCache, saveCache } from '../lib/offlineCache';
+import {
+  enqueueWeight,
+  getQueuedFoods,
+  getQueuedWeight,
+  getQueuedWeights,
+  getQueuedWorkouts,
+  loadActiveDraft,
+} from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
 import type { AppTab, FoodLog, WeightLog } from '../types/database';
 
@@ -15,7 +23,7 @@ interface TodayPageProps {
 }
 
 export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPageProps) {
-  const { user, profile, showToast, refreshProfile, dataVersion } = useApp();
+  const { user, profile, showToast, refreshProfile, dataVersion, syncNow } = useApp();
   const [today, setToday] = useState(() => todayISO());
   const [weightDate, setWeightDate] = useState(() => todayISO());
   const [activeDraftName, setActiveDraftName] = useState<string | null>(() => loadActiveDraft()?.name ?? null);
@@ -48,28 +56,43 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
     setActiveDraftName(loadActiveDraft()?.name ?? null);
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
+    const startOfDayIso = startOfDay.toISOString();
 
     const [foodRes, workoutRes, weightHistRes] = await Promise.all([
-      supabase
-        .from('food_logs')
-        .select('kcal, protein, fat, carbs')
-        .eq('user_id', user.id)
-        .eq('log_date', today),
-      supabase
-        .from('workouts')
-        .select('id')
-        .eq('user_id', user.id)
-        .gte('finished_at', startOfDay.toISOString())
-        .limit(1),
-      supabase
-        .from('weight_logs')
-        .select('log_date, weight_kg')
-        .eq('user_id', user.id)
-        .order('log_date', { ascending: false })
-        .limit(30),
+      cachedFetch<Array<Pick<FoodLog, 'kcal' | 'protein' | 'fat' | 'carbs'>>>(
+        user.id,
+        `today_food_${today}`,
+        () =>
+          supabase
+            .from('food_logs')
+            .select('kcal, protein, fat, carbs')
+            .eq('user_id', user.id)
+            .eq('log_date', today),
+      ),
+      cachedFetch<Array<{ id: string }>>(user.id, `today_workouts_${today}`, () =>
+        supabase
+          .from('workouts')
+          .select('id')
+          .eq('user_id', user.id)
+          .gte('finished_at', startOfDayIso)
+          .limit(1),
+      ),
+      cachedFetch<WeightLog[]>(user.id, 'weights_recent', () =>
+        supabase
+          .from('weight_logs')
+          .select('log_date, weight_kg')
+          .eq('user_id', user.id)
+          .order('log_date', { ascending: false })
+          .limit(30),
+      ),
     ]);
 
-    const rows = (foodRes.data ?? []) as Pick<FoodLog, 'kcal' | 'protein' | 'fat' | 'carbs'>[];
+    const queuedFoods = getQueuedFoods(user.id, today);
+    const queuedFoodIds = new Set(queuedFoods.map((f) => f.id));
+    const rows = [
+      ...(foodRes.data ?? []).filter((r) => !queuedFoodIds.has((r as { id?: string }).id ?? '')),
+      ...queuedFoods,
+    ] as Array<Pick<FoodLog, 'kcal' | 'protein' | 'fat' | 'carbs'>>;
     const sums = rows.reduce(
       (acc, r) => ({
         kcal: acc.kcal + Number(r.kcal),
@@ -80,9 +103,25 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
       { kcal: 0, protein: 0, fat: 0, carbs: 0 },
     );
     setFoodTotals(sums);
-    setWorkoutDoneToday((workoutRes.data?.length ?? 0) > 0);
 
-    const trend = computeWeightTrend((weightHistRes.data ?? []) as WeightLog[]);
+    const queuedWorkoutsToday = getQueuedWorkouts(user.id).some(
+      (w) => w.finished_at >= startOfDayIso,
+    );
+    setWorkoutDoneToday((workoutRes.data?.length ?? 0) > 0 || queuedWorkoutsToday);
+
+    const queuedWeights = getQueuedWeights(user.id);
+    const queuedDates = new Set(queuedWeights.map((w) => w.log_date));
+    const mergedWeights: WeightLog[] = [
+      ...((weightHistRes.data ?? []) as WeightLog[]).filter((w) => !queuedDates.has(w.log_date)),
+      ...queuedWeights.map((w) => ({
+        id: `queued-${w.log_date}`,
+        user_id: w.user_id,
+        log_date: w.log_date,
+        weight_kg: w.weight_kg,
+        created_at: '',
+      })),
+    ];
+    const trend = computeWeightTrend(mergedWeights);
     if (trend.length >= 2) {
       const last = trend[trend.length - 1];
       const cutoff = addDaysISO(last.log_date, -7);
@@ -92,19 +131,30 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
       setWeekDelta(null);
     }
 
-    const { data: plan } = await supabase
-      .from('workout_schedule')
-      .select('template_id')
-      .eq('user_id', user.id)
-      .eq('weekday', getWeekdayISO(today))
-      .maybeSingle();
-    if (plan) {
-      const { data: tpl } = await supabase
-        .from('workout_templates')
-        .select('name')
-        .eq('id', plan.template_id)
-        .maybeSingle();
-      setPlannedName(tpl?.name ?? null);
+    const planRes = await cachedFetch<{ template_id: string } | null>(
+      user.id,
+      `today_plan_${today}`,
+      () =>
+        supabase
+          .from('workout_schedule')
+          .select('template_id')
+          .eq('user_id', user.id)
+          .eq('weekday', getWeekdayISO(today))
+          .maybeSingle(),
+    );
+    const planTemplateId = planRes.data?.template_id ?? null;
+    if (planTemplateId) {
+      const tplRes = await cachedFetch<{ name: string } | null>(
+        user.id,
+        `template_name_${planTemplateId}`,
+        () =>
+          supabase
+            .from('workout_templates')
+            .select('name')
+            .eq('id', planTemplateId)
+            .maybeSingle(),
+      );
+      setPlannedName(tplRes.data?.name ?? null);
     } else {
       setPlannedName(null);
     }
@@ -118,15 +168,24 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
     if (!user) return;
     let cancelled = false;
     const run = async () => {
-      const { data } = await supabase
-        .from('weight_logs')
-        .select('weight_kg')
-        .eq('user_id', user.id)
-        .eq('log_date', weightDate)
-        .maybeSingle();
+      const queued = getQueuedWeight(user.id, weightDate);
+      if (queued) {
+        if (cancelled) return;
+        setTodayWeight(queued.weight_kg);
+        setWeightInput(String(queued.weight_kg));
+        return;
+      }
+      const res = await cachedFetch<{ weight_kg: number }>(user.id, `weight_day_${weightDate}`, () =>
+        supabase
+          .from('weight_logs')
+          .select('weight_kg')
+          .eq('user_id', user.id)
+          .eq('log_date', weightDate)
+          .maybeSingle(),
+      );
       if (cancelled) return;
-      if (data) {
-        const w = Number(data.weight_kg);
+      if (res.data) {
+        const w = Number(res.data.weight_kg);
         setTodayWeight(w);
         setWeightInput(String(w));
       } else {
@@ -154,10 +213,30 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
     setSavingWeight(true);
     setTodayWeight(val);
 
+    const cacheSavedWeight = () => {
+      saveCache(user.id, `weight_day_${weightDate}`, { weight_kg: val });
+      const existing = readCache<WeightLog[]>(user.id, 'weights_recent') ?? [];
+      const nextRecent: WeightLog[] = [
+        {
+          id: `local-${weightDate}`,
+          user_id: user.id,
+          log_date: weightDate,
+          weight_kg: val,
+          created_at: new Date().toISOString(),
+        },
+        ...existing.filter((w) => w.log_date !== weightDate),
+      ]
+        .sort((a, b) => b.log_date.localeCompare(a.log_date))
+        .slice(0, 30);
+      saveCache(user.id, 'weights_recent', nextRecent);
+    };
+
     if (!navigator.onLine) {
       enqueueWeight({ user_id: user.id, log_date: weightDate, weight_kg: val });
+      cacheSavedWeight();
       setSavingWeight(false);
       showToast('Нет сети — вес сохранён в очередь', 'info');
+      void syncNow();
       return;
     }
 
@@ -171,8 +250,11 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
     setSavingWeight(false);
     if (error) {
       enqueueWeight({ user_id: user.id, log_date: weightDate, weight_kg: val });
+      cacheSavedWeight();
       showToast('Сохранено локально, отправим позже', 'info');
+      void syncNow();
     } else {
+      cacheSavedWeight();
       await refreshProfile();
       showToast('Вес сохранён', 'ok');
     }

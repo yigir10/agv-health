@@ -3,7 +3,9 @@ import { useEffect, useState, type ChangeEvent } from 'react';
 import { useApp } from '../context/AppContext';
 import { fileToCompressedBase64, parseFoodWithAI } from '../lib/aiFood';
 import { MEAL_LABELS, MEAL_ORDER } from '../lib/dates';
-import { fmtNum, parseNum, round1 } from '../lib/numbers';
+import { fmtNum, parseNum, round1, safeUUID } from '../lib/numbers';
+import { cachedFetch, readCache } from '../lib/offlineCache';
+import { insertFoodLogs, type QueuedFood } from '../lib/offlineQueue';
 import { lookupBarcodeOFF } from '../lib/openFoodFacts';
 import { supabase } from '../lib/supabase';
 import type { AiFoodParsedItem, FoodItem, MealType } from '../types/database';
@@ -19,7 +21,7 @@ interface FoodAddSheetProps {
 }
 
 export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAddSheetProps) {
-  const { user, showToast } = useApp();
+  const { user, showToast, syncNow } = useApp();
 
   const [mode, setMode] = useState<SheetMode>('recent');
   const [meal, setMeal] = useState<MealType>(initialMeal);
@@ -51,16 +53,21 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
 
   useEffect(() => {
     if (!user) return;
-    supabase
-      .from('foods')
-      .select('*')
-      .eq('user_id', user.id)
-      .order('is_favorite', { ascending: false })
-      .order('last_used_at', { ascending: false })
-      .limit(50)
-      .then(({ data }) => {
-        if (data) setFoods(data as FoodItem[]);
-      });
+    let cancelled = false;
+    void cachedFetch<FoodItem[]>(user.id, 'foods_catalog', () =>
+      supabase
+        .from('foods')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('is_favorite', { ascending: false })
+        .order('last_used_at', { ascending: false })
+        .limit(50),
+    ).then(({ data }) => {
+      if (!cancelled && data) setFoods(data);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
 
   const filteredFoods = foods.filter((f) =>
@@ -79,7 +86,8 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
     const factor = grams / 100;
 
     setBusy(true);
-    const { error } = await supabase.from('food_logs').insert({
+    const entry: QueuedFood = {
+      id: safeUUID(),
       user_id: user.id,
       log_date: logDate,
       meal_type: meal,
@@ -90,19 +98,20 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
       protein: round1(Number(selectedFood.protein_per_100) * factor),
       fat: round1(Number(selectedFood.fat_per_100) * factor),
       carbs: round1(Number(selectedFood.carbs_per_100) * factor),
-    });
-
-    await supabase
-      .from('foods')
-      .update({ last_used_at: new Date().toISOString() })
-      .eq('id', selectedFood.id);
-
-    setBusy(false);
-    if (error) {
-      showToast('Не удалось добавить запись', 'error');
-      return;
+      created_at: new Date().toISOString(),
+    };
+    const result = await insertFoodLogs([entry]);
+    if (result === 'synced') {
+      await supabase
+        .from('foods')
+        .update({ last_used_at: new Date().toISOString() })
+        .eq('id', selectedFood.id);
+      showToast('Добавлено в дневник', 'ok');
+    } else {
+      showToast('Нет сети — запись в очереди, отправим позже', 'info');
+      void syncNow();
     }
-    showToast('Добавлено в дневник', 'ok');
+    setBusy(false);
     onSaved();
   };
 
@@ -112,17 +121,30 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
     setMissingBarcode(null);
 
     try {
-      // 1. Сначала ищем в своей базе
-      const { data: local } = await supabase
-        .from('foods')
-        .select('*')
-        .eq('user_id', user.id)
-        .eq('barcode', barcode)
-        .maybeSingle();
+      // 1. Сначала ищем в своей базе (без сети — в сохранённом каталоге)
+      let local: FoodItem | null = null;
+      if (navigator.onLine) {
+        const { data: localData } = await supabase
+          .from('foods')
+          .select('*')
+          .eq('user_id', user.id)
+          .eq('barcode', barcode)
+          .maybeSingle();
+        local = (localData as FoodItem | null) ?? null;
+      } else {
+        const cachedFoods = readCache<FoodItem[]>(user.id, 'foods_catalog') ?? [];
+        local = cachedFoods.find((f) => f.barcode === barcode) ?? null;
+      }
 
       if (local) {
-        setSelectedFood(local as FoodItem);
+        setSelectedFood(local);
         setGramsRaw('100');
+        return;
+      }
+
+      if (!navigator.onLine) {
+        showToast('Нужен интернет, чтобы найти товар по штрихкоду', 'info');
+        setMissingBarcode(barcode);
         return;
       }
 
@@ -276,7 +298,8 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
         return;
       }
 
-      const logsToInsert = aiItems.map((it) => ({
+      const logEntries: QueuedFood[] = aiItems.map((it) => ({
+        id: safeUUID(),
         user_id: user.id,
         log_date: logDate,
         meal_type: meal,
@@ -287,15 +310,12 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
         protein: round1(Math.max(0, it.protein)),
         fat: round1(Math.max(0, it.fat)),
         carbs: round1(Math.max(0, it.carbs)),
+        created_at: new Date().toISOString(),
       }));
 
-      const { error } = await supabase.from('food_logs').insert(logsToInsert);
-      if (error) {
-        showToast('Не удалось сохранить записи', 'error');
-        return;
-      }
+      const result = await insertFoodLogs(logEntries);
 
-      if (alsoSaveToCatalog) {
+      if (alsoSaveToCatalog && navigator.onLine) {
         const totals = aiItems.reduce(
           (acc, it) => ({
             grams: acc.grams + it.grams,
@@ -323,7 +343,12 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
         });
       }
 
-      showToast('Добавлено в дневник', 'ok');
+      if (result === 'synced') {
+        showToast('Добавлено в дневник', 'ok');
+      } else {
+        showToast('Нет сети — записи в очереди, отправим позже', 'info');
+        void syncNow();
+      }
       onSaved();
     } finally {
       setBusy(false);
@@ -346,7 +371,7 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
 
     setBusy(true);
     let foodId: string | null = null;
-    if (saveToDb) {
+    if (saveToDb && navigator.onLine) {
       const factor = 100 / grams;
       const { data } = await supabase
         .from('foods')
@@ -367,25 +392,30 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
       foodId = data?.id ?? null;
     }
 
-    const { error } = await supabase.from('food_logs').insert({
-      user_id: user.id,
-      log_date: logDate,
-      meal_type: meal,
-      food_id: foodId,
-      name,
-      grams: round1(grams),
-      kcal: round1(kcal),
-      protein: round1(protein),
-      fat: round1(fat),
-      carbs: round1(carbs),
-    });
+    const result = await insertFoodLogs([
+      {
+        id: safeUUID(),
+        user_id: user.id,
+        log_date: logDate,
+        meal_type: meal,
+        food_id: foodId,
+        name,
+        grams: round1(grams),
+        kcal: round1(kcal),
+        protein: round1(protein),
+        fat: round1(fat),
+        carbs: round1(carbs),
+        created_at: new Date().toISOString(),
+      },
+    ]);
 
     setBusy(false);
-    if (error) {
-      showToast('Не удалось сохранить запись', 'error');
-      return;
+    if (result === 'synced') {
+      showToast('Добавлено в дневник', 'ok');
+    } else {
+      showToast('Нет сети — запись в очереди, отправим позже', 'info');
+      void syncNow();
     }
-    showToast('Добавлено в дневник', 'ok');
     onSaved();
   };
 

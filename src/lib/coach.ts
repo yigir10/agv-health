@@ -1,3 +1,4 @@
+import { cachedFetch, saveCache } from './offlineCache';
 import { supabase } from './supabase';
 
 export type CoachRole = 'user' | 'assistant';
@@ -19,13 +20,18 @@ export interface CoachMemory {
 }
 
 export async function loadCoachMessages(): Promise<CoachMessage[]> {
-  const { data, error } = await supabase
-    .from('coach_messages')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(200);
-  if (error) throw new Error(error.message || 'Не удалось загрузить чат.');
-  return ((data ?? []) as CoachMessage[]).reverse();
+  const { data: userData } = await supabase.auth.getUser();
+  const uid = userData.user?.id;
+  if (!uid) throw new Error('Требуется авторизация.');
+  const res = await cachedFetch<CoachMessage[]>(uid, 'coach_messages', () =>
+    supabase
+      .from('coach_messages')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(200),
+  );
+  if (res.data === null) throw new Error('Не удалось загрузить чат.');
+  return [...res.data].reverse();
 }
 
 export async function clearCoachMessages(): Promise<void> {
@@ -36,19 +42,23 @@ export async function clearCoachMessages(): Promise<void> {
     .delete()
     .eq('user_id', userData.user.id);
   if (error) throw new Error(error.message || 'Не удалось очистить чат.');
+  saveCache(userData.user.id, 'coach_messages', []);
 }
 
 export async function loadMemories(): Promise<CoachMemory[]> {
   const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) throw new Error('Требуется авторизация.');
-  const { data, error } = await supabase
-    .from('coach_memories')
-    .select('*')
-    .eq('user_id', userData.user.id)
-    .order('created_at', { ascending: true })
-    .limit(50);
-  if (error) throw new Error(error.message || 'Не удалось загрузить память.');
-  return (data ?? []) as CoachMemory[];
+  const uid = userData.user?.id;
+  if (!uid) throw new Error('Требуется авторизация.');
+  const res = await cachedFetch<CoachMemory[]>(uid, 'coach_memories', () =>
+    supabase
+      .from('coach_memories')
+      .select('*')
+      .eq('user_id', uid)
+      .order('created_at', { ascending: true })
+      .limit(50),
+  );
+  if (res.data === null) throw new Error('Не удалось загрузить память.');
+  return res.data;
 }
 
 export async function addMemory(content: string): Promise<void> {

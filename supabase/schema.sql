@@ -548,3 +548,110 @@ alter table public.profiles add column if not exists age integer;
 alter table public.profiles add column if not exists height_cm numeric(5,1);
 alter table public.profiles add column if not exists goal text;
 alter table public.profiles add column if not exists target_weight_kg numeric(5,2);
+
+-- 11. Оффлайн и напоминания (этап 10, идемпотентно)
+-- Время напоминаний в часовом поясе пользователя (profiles.timezone, IANA-зона).
+alter table public.profiles add column if not exists reminder_workout_time time;
+alter table public.profiles add column if not exists reminder_weigh_time time;
+alter table public.profiles add column if not exists timezone text;
+alter table public.profiles add column if not exists reminder_workout_last_sent date;
+alter table public.profiles add column if not exists reminder_weigh_last_sent date;
+
+-- Ключи VAPID и секрет для cron (одна строка id = 1). Доступ только у service_role.
+create table if not exists public.push_config (
+  id integer primary key default 1 check (id = 1),
+  vapid_public_key text,
+  vapid_private_key text,
+  cron_secret text,
+  updated_at timestamptz not null default now()
+);
+alter table public.push_config enable row level security;
+revoke all on table public.push_config from public, anon, authenticated;
+grant select, insert, update, delete on table public.push_config to service_role;
+
+-- Подписки устройств на push. Доступ только у service_role.
+create table if not exists public.push_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  endpoint text not null unique,
+  p256dh text not null,
+  auth text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists idx_push_subscriptions_user on public.push_subscriptions(user_id);
+alter table public.push_subscriptions enable row level security;
+revoke all on table public.push_subscriptions from public, anon, authenticated;
+grant select, insert, update, delete on table public.push_subscriptions to service_role;
+
+-- Проверка напоминаний каждые 15 минут через pg_cron + pg_net.
+-- Если расширения недоступны — включи их в Supabase: Database -> Extensions (pg_cron, pg_net)
+-- и выполни этот блок ещё раз.
+do $do$
+declare
+  has_cron boolean;
+  has_net boolean;
+begin
+  if not exists (select 1 from pg_extension where extname = 'pg_cron') then
+    begin
+      execute 'create extension pg_cron';
+    exception when others then
+      begin
+        execute 'create extension pg_cron with schema extensions';
+      exception when others then
+        raise notice 'pg_cron не установлен: %', sqlerrm;
+      end;
+    end;
+  end if;
+
+  if not exists (select 1 from pg_extension where extname = 'pg_net') then
+    begin
+      execute 'create extension pg_net';
+    exception when others then
+      begin
+        execute 'create extension pg_net with schema extensions';
+      exception when others then
+        raise notice 'pg_net не установлен: %', sqlerrm;
+      end;
+    end;
+  end if;
+
+  select exists (
+    select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'cron' and p.proname = 'schedule'
+  ) into has_cron;
+  select exists (
+    select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'net' and p.proname = 'http_post'
+  ) into has_net;
+
+  if has_cron and has_net then
+    begin
+      perform cron.unschedule('agv-push-reminders');
+    exception when others then
+      null;
+    end;
+
+    perform cron.schedule(
+      'agv-push-reminders',
+      '*/15 * * * *',
+      $cmd$
+        select net.http_post(
+          url := 'https://odunpanrxkmczeeugkpb.supabase.co/functions/v1/push',
+          headers := jsonb_build_object(
+            'Content-Type', 'application/json',
+            'x-cron-secret', (select cron_secret from public.push_config where id = 1)
+          ),
+          body := '{}'::jsonb,
+          timeout_milliseconds := 20000
+        )
+        where exists (
+          select 1 from public.push_config
+          where id = 1 and cron_secret is not null and cron_secret <> ''
+        );
+      $cmd$
+    );
+  else
+    raise notice 'Задача напоминаний не создана: включи расширения pg_cron и pg_net и повтори блок.';
+  end if;
+end $do$;

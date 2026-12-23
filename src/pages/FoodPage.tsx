@@ -12,7 +12,15 @@ import {
   MEAL_ORDER,
   todayISO,
 } from '../lib/dates';
-import { fmtNum, parseNum, round1 } from '../lib/numbers';
+import { fmtNum, parseNum, round1, safeUUID } from '../lib/numbers';
+import { cachedFetch } from '../lib/offlineCache';
+import {
+  getQueuedFoods,
+  insertFoodLogs,
+  removeQueuedFood,
+  updateQueuedFood,
+  type QueuedFood,
+} from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
 import type { FoodItem, FoodLog, MealType } from '../types/database';
 
@@ -22,9 +30,10 @@ interface FoodPageProps {
 }
 
 export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps) {
-  const { user, profile, showToast, dataVersion } = useApp();
+  const { user, profile, showToast, dataVersion, syncNow } = useApp();
   const [date, setDate] = useState(() => todayISO());
   const [logs, setLogs] = useState<FoodLog[]>([]);
+  const [queuedIds, setQueuedIds] = useState<Set<string>>(() => new Set());
   const [sheetMeal, setSheetMeal] = useState<MealType | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editGrams, setEditGrams] = useState('');
@@ -46,13 +55,22 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
 
   const loadLogs = useCallback(async () => {
     if (!user) return;
-    const { data } = await supabase
-      .from('food_logs')
-      .select('*')
-      .eq('user_id', user.id)
-      .eq('log_date', date)
-      .order('created_at', { ascending: true });
-    if (data) setLogs(data as FoodLog[]);
+    const queued = getQueuedFoods(user.id, date);
+    const res = await cachedFetch<FoodLog[]>(user.id, `food_logs_${date}`, () =>
+      supabase
+        .from('food_logs')
+        .select('*')
+        .eq('user_id', user.id)
+        .eq('log_date', date)
+        .order('created_at', { ascending: true }),
+    );
+    const server = res.data ?? [];
+    setQueuedIds(new Set(queued.map((q) => q.id)));
+    const merged = [
+      ...server.filter((x) => !queued.some((q) => q.id === x.id)),
+      ...queued,
+    ].sort((a, b) => a.created_at.localeCompare(b.created_at));
+    setLogs(merged);
   }, [user, date]);
 
   useEffect(() => {
@@ -61,14 +79,16 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
 
   const loadQuickFoods = useCallback(async () => {
     if (!user) return;
-    const { data } = await supabase
-      .from('foods')
-      .select('*')
-      .eq('user_id', user.id)
-      .order('is_favorite', { ascending: false })
-      .order('last_used_at', { ascending: false })
-      .limit(8);
-    if (data) setQuickFoods(data as FoodItem[]);
+    const res = await cachedFetch<FoodItem[]>(user.id, 'quick_foods', () =>
+      supabase
+        .from('foods')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('is_favorite', { ascending: false })
+        .order('last_used_at', { ascending: false })
+        .limit(8),
+    );
+    if (res.data) setQuickFoods(res.data);
   }, [user]);
 
   useEffect(() => {
@@ -105,7 +125,8 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
   const addQuickFood = async (food: FoodItem) => {
     if (!user) return;
     setAddingQuick(food.id);
-    const { error } = await supabase.from('food_logs').insert({
+    const entry: QueuedFood = {
+      id: safeUUID(),
       user_id: user.id,
       log_date: date,
       meal_type: quickMeal,
@@ -116,23 +137,29 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
       protein: round1(Number(food.protein_per_100)),
       fat: round1(Number(food.fat_per_100)),
       carbs: round1(Number(food.carbs_per_100)),
-    });
-    if (error) {
-      setAddingQuick(null);
-      showToast('Не удалось добавить запись', 'error');
-      return;
+      created_at: new Date().toISOString(),
+    };
+    const result = await insertFoodLogs([entry]);
+    if (result === 'synced') {
+      await supabase
+        .from('foods')
+        .update({ last_used_at: new Date().toISOString() })
+        .eq('id', food.id);
+      showToast(`Добавлено: ${food.name}, 100 г`, 'ok');
+    } else {
+      showToast('Нет сети — запись в очереди, отправим позже', 'info');
+      void syncNow();
     }
-    await supabase
-      .from('foods')
-      .update({ last_used_at: new Date().toISOString() })
-      .eq('id', food.id);
     setAddingQuick(null);
-    showToast(`Добавлено: ${food.name}, 100 г`, 'ok');
     void loadLogs();
     void loadQuickFoods();
   };
 
   const openCopyModal = () => {
+    if (!navigator.onLine) {
+      showToast('Копирование дней работает только с интернетом', 'info');
+      return;
+    }
     setCopyPreview(null);
     setCopySourceDate(addDaysISO(date, -1));
     setCopyOpen(true);
@@ -156,6 +183,22 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
 
   const deleteEntry = async (id: string) => {
     if (!user) return;
+    if (queuedIds.has(id)) {
+      removeQueuedFood(id);
+      setLogs((prev) => prev.filter((x) => x.id !== id));
+      setQueuedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      showToast('Удалено', 'info');
+      void syncNow();
+      return;
+    }
+    if (!navigator.onLine) {
+      showToast('Для удаления записи нужен интернет', 'info');
+      return;
+    }
     const { error } = await supabase
       .from('food_logs')
       .delete()
@@ -179,6 +222,18 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
       fat: round1(Number(entry.fat) * ratio),
       carbs: round1(Number(entry.carbs) * ratio),
     };
+    if (queuedIds.has(entry.id)) {
+      updateQueuedFood(entry.id, updated);
+      setEditingId(null);
+      setLogs((prev) => prev.map((x) => (x.id === entry.id ? { ...x, ...updated } : x)));
+      showToast('Порция изменена', 'ok');
+      void syncNow();
+      return;
+    }
+    if (!navigator.onLine) {
+      showToast('Для изменения записи нужен интернет', 'info');
+      return;
+    }
     const { error } = await supabase
       .from('food_logs')
       .update(updated)
@@ -194,6 +249,10 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
 
   const copyMealFromDate = async (meal: MealType, sourceDate: string, silent = false) => {
     if (!user) return 0;
+    if (!navigator.onLine) {
+      showToast('Копирование работает только с интернетом', 'info');
+      return 0;
+    }
     if (sourceDate === date) {
       showToast('Выбери другой день для копирования', 'info');
       return 0;
@@ -243,6 +302,10 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
 
   const copyWholeDay = async (sourceDate: string) => {
     if (!user || copyingDay) return;
+    if (!navigator.onLine) {
+      showToast('Копирование работает только с интернетом', 'info');
+      return;
+    }
     if (sourceDate === date) {
       showToast('Выбери другой день для копирования', 'info');
       return;
@@ -471,6 +534,9 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
                             <div className="text-xs text-muted tabular-nums">
                               {fmtNum(entry.grams)} г · Б {fmtNum(entry.protein)} · Ж{' '}
                               {fmtNum(entry.fat)} · У {fmtNum(entry.carbs)}
+                              {queuedIds.has(entry.id) && (
+                                <span className="text-accent"> · ждёт отправки</span>
+                              )}
                             </div>
                           </button>
                           <span className="text-sm font-medium tabular-nums shrink-0">

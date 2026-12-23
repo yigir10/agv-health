@@ -1,9 +1,10 @@
-import type { ActiveWorkoutDraft } from '../types/database';
+import type { ActiveWorkoutDraft, FoodLog } from '../types/database';
 import { supabase } from './supabase';
 
 const DRAFT_KEY = 'agv_health_active_workout';
 const WORKOUT_QUEUE_KEY = 'agv_health_workout_queue';
 const WEIGHT_QUEUE_KEY = 'agv_health_weight_queue';
+const FOOD_QUEUE_KEY = 'agv_health_food_queue';
 
 export interface QueuedWorkoutSet {
   id: string;
@@ -31,6 +32,8 @@ export interface QueuedWeight {
   log_date: string;
   weight_kg: number;
 }
+
+export type QueuedFood = FoodLog;
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -71,6 +74,11 @@ export function enqueueWorkout(workout: QueuedWorkout): void {
   writeJson(WORKOUT_QUEUE_KEY, [...filtered, workout]);
 }
 
+export function getQueuedWorkouts(userId?: string): QueuedWorkout[] {
+  const queue = readJson<QueuedWorkout[]>(WORKOUT_QUEUE_KEY, []);
+  return userId ? queue.filter((w) => w.user_id === userId) : queue;
+}
+
 export function enqueueWeight(entry: QueuedWeight): void {
   const queue = readJson<QueuedWeight[]>(WEIGHT_QUEUE_KEY, []);
   const filtered = queue.filter(
@@ -79,13 +87,86 @@ export function enqueueWeight(entry: QueuedWeight): void {
   writeJson(WEIGHT_QUEUE_KEY, [...filtered, entry]);
 }
 
+export function getQueuedWeights(userId: string): QueuedWeight[] {
+  return readJson<QueuedWeight[]>(WEIGHT_QUEUE_KEY, []).filter((w) => w.user_id === userId);
+}
+
+export function getQueuedWeight(userId: string, logDate: string): QueuedWeight | null {
+  return (
+    readJson<QueuedWeight[]>(WEIGHT_QUEUE_KEY, []).find(
+      (w) => w.user_id === userId && w.log_date === logDate,
+    ) ?? null
+  );
+}
+
+export function getQueuedFoods(userId?: string, logDate?: string): QueuedFood[] {
+  const queue = readJson<QueuedFood[]>(FOOD_QUEUE_KEY, []);
+  return queue.filter(
+    (f) =>
+      (!userId || f.user_id === userId) && (!logDate || f.log_date === logDate),
+  );
+}
+
+export function enqueueFood(entry: QueuedFood): void {
+  const queue = readJson<QueuedFood[]>(FOOD_QUEUE_KEY, []);
+  const filtered = queue.filter((f) => f.id !== entry.id);
+  writeJson(FOOD_QUEUE_KEY, [...filtered, entry]);
+}
+
+export function removeQueuedFood(id: string): void {
+  const queue = readJson<QueuedFood[]>(FOOD_QUEUE_KEY, []);
+  writeJson(
+    FOOD_QUEUE_KEY,
+    queue.filter((f) => f.id !== id),
+  );
+}
+
+export function updateQueuedFood(id: string, patch: Partial<QueuedFood>): void {
+  const queue = readJson<QueuedFood[]>(FOOD_QUEUE_KEY, []);
+  writeJson(
+    FOOD_QUEUE_KEY,
+    queue.map((f) => (f.id === id ? { ...f, ...patch } : f)),
+  );
+}
+
+/**
+ * Пытается записать еду в БД. Если сети нет или запрос не прошёл —
+ * кладёт записи в офлайн-очередь (с тем же id, чтобы повтор не задвоил).
+ */
+export async function insertFoodLogs(entries: QueuedFood[]): Promise<'synced' | 'queued'> {
+  if (entries.length === 0) return 'synced';
+  if (navigator.onLine) {
+    try {
+      const { error } = await supabase.from('food_logs').insert(entries);
+      if (!error) return 'synced';
+    } catch {
+      // уходим в очередь
+    }
+  }
+  entries.forEach((entry) => enqueueFood(entry));
+  return 'queued';
+}
+
 export function getQueueCount(): number {
   const wq = readJson<QueuedWorkout[]>(WORKOUT_QUEUE_KEY, []);
   const weightq = readJson<QueuedWeight[]>(WEIGHT_QUEUE_KEY, []);
-  return wq.length + weightq.length;
+  const foodq = readJson<QueuedFood[]>(FOOD_QUEUE_KEY, []);
+  return wq.length + weightq.length + foodq.length;
 }
 
-export async function flushOfflineQueue(userId: string): Promise<{ synced: number; remaining: number }> {
+let activeFlush: Promise<{ synced: number; remaining: number }> | null = null;
+
+export function flushOfflineQueue(userId: string): Promise<{ synced: number; remaining: number }> {
+  if (activeFlush) return activeFlush;
+  activeFlush = doFlushOfflineQueue(userId).finally(() => {
+    activeFlush = null;
+  });
+  return activeFlush;
+}
+
+async function doFlushOfflineQueue(
+  userId: string,
+): Promise<{ synced: number; remaining: number }> {
   if (!navigator.onLine) {
     return { synced: 0, remaining: getQueueCount() };
   }
@@ -148,5 +229,28 @@ export async function flushOfflineQueue(userId: string): Promise<{ synced: numbe
   }
   writeJson(WEIGHT_QUEUE_KEY, remainingWeights);
 
-  return { synced, remaining: remainingWorkouts.length + remainingWeights.length };
+  const foods = readJson<QueuedFood[]>(FOOD_QUEUE_KEY, []);
+  const remainingFoods: QueuedFood[] = [];
+
+  for (const entry of foods) {
+    if (entry.user_id !== userId) {
+      remainingFoods.push(entry);
+      continue;
+    }
+    const { error } = await supabase
+      .from('food_logs')
+      .upsert(entry, { onConflict: 'id' });
+    if (error) {
+      remainingFoods.push(entry);
+    } else {
+      synced += 1;
+    }
+  }
+  writeJson(FOOD_QUEUE_KEY, remainingFoods);
+
+  return {
+    synced,
+    remaining:
+      remainingWorkouts.length + remainingWeights.length + remainingFoods.length,
+  };
 }

@@ -22,6 +22,11 @@ export interface Profile {
   height_cm: number | null;
   goal: 'lose' | 'maintain' | 'gain' | null;
   target_weight_kg: number | null;
+  reminder_workout_time: string | null;
+  reminder_weigh_time: string | null;
+  timezone: string | null;
+  reminder_workout_last_sent: string | null;
+  reminder_weigh_last_sent: string | null;
   updated_at: string;
 }
 

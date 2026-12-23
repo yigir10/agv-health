@@ -268,7 +268,7 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
   const kcalPct = Math.min(100, Math.round((foodTotals.kcal / Math.max(1, kcalGoal)) * 100));
 
   return (
-    <div className="max-w-lg mx-auto px-4 pt-4 pb-nav-safe pt-safe space-y-4">
+    <div className="max-w-lg mx-auto px-4 pt-4 pb-nav-safe pt-safe space-y-4 page-enter">
       <header className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">{formatRuDate(today)}</h1>
         <button
@@ -302,7 +302,7 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
         </div>
 
         <div className="h-2 rounded-full bg-surface-2 overflow-hidden">
-          <div className="h-full bg-accent transition-all" style={{ width: `${kcalPct}%` }} />
+          <div className="bar-fill h-full bg-accent" style={{ width: `${kcalPct}%` }} />
         </div>
 
         <div className="grid grid-cols-3 gap-3 tabular-nums">
@@ -321,7 +321,7 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
                   </span>
                 </div>
                 <div className="h-1.5 rounded-full bg-surface-2 overflow-hidden">
-                  <div className={`h-full ${m.color}`} style={{ width: `${pct}%` }} />
+                  <div className={`bar-fill h-full ${m.color}`} style={{ width: `${pct}%` }} />
                 </div>
               </div>
             );

@@ -20,8 +20,10 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-bg">
-        <div className="text-xl font-extrabold tracking-widest text-text">AGV</div>
+      <div className="min-h-screen flex items-center justify-center page-enter">
+        <div className="logo-mark logo-pulse w-16 h-16 rounded-[22px] flex items-center justify-center text-xl font-extrabold tracking-widest text-accent">
+          AGV
+        </div>
       </div>
     );
   }

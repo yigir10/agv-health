@@ -359,7 +359,7 @@ export function GymPage() {
   }
 
   return (
-    <div className="max-w-lg mx-auto px-4 pt-4 pb-nav-safe pt-safe space-y-4">
+    <div className="max-w-lg mx-auto px-4 pt-4 pb-nav-safe pt-safe space-y-4 page-enter">
       <header className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Зал</h1>
         <button
@@ -509,8 +509,8 @@ export function GymPage() {
       </section>
 
       {showTemplateModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center">
-          <div className="w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[88vh] flex flex-col pb-safe">
+        <div className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center">
+          <div className="sheet-panel w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[88vh] flex flex-col pb-safe">
             <div className="flex items-center justify-between p-4 border-b border-border">
               <h2 className="font-semibold">
                 {editingTemplateId ? 'Изменить шаблон' : 'Новый шаблон'}

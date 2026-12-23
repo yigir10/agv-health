@@ -16,7 +16,7 @@ const ITEMS: Array<{ id: AppTab; label: string; icon: typeof Home }> = [
 
 export function BottomNav({ activeTab, onChange }: BottomNavProps) {
   return (
-    <nav className="fixed bottom-0 inset-x-0 z-40 bg-bg/95 backdrop-blur-md border-t border-border">
+    <nav className="bottom-nav fixed bottom-0 inset-x-0 z-40 border-t border-border">
       <div className="max-w-lg mx-auto grid grid-cols-5 h-16 items-stretch">
         {ITEMS.map((item) => {
           const active = item.id === activeTab;
@@ -27,20 +27,20 @@ export function BottomNav({ activeTab, onChange }: BottomNavProps) {
                 type="button"
                 onClick={() => onChange('coach')}
                 aria-label="Коч"
-                className="relative flex flex-col items-center justify-end pb-1 h-full"
+                className="relative flex flex-col items-center justify-end pb-1.5 h-full"
               >
                 <span
-                  className={`absolute -top-5 w-14 h-14 rounded-full flex items-center justify-center border-4 border-bg bg-accent text-accent-fg transition-all ${
+                  className={`absolute -top-5 w-14 h-14 rounded-full flex items-center justify-center border-4 border-bg bg-accent text-accent-fg transition-all duration-200 ${
                     active ? 'scale-105' : 'active:scale-95'
                   }`}
                   style={{
-                    boxShadow: '0 0 0 4px var(--accent-soft), 0 8px 20px rgba(0,0,0,0.45)',
+                    boxShadow: '0 0 0 4px var(--accent-soft), 0 10px 24px -6px var(--accent-glow)',
                   }}
                 >
                   <Sparkles className="w-6 h-6" strokeWidth={active ? 2.3 : 2} />
                 </span>
                 <span
-                  className={`text-[10px] font-semibold leading-none mt-[3.4rem] ${
+                  className={`text-[10px] font-semibold leading-none mt-[3.4rem] transition-colors ${
                     active ? 'text-accent' : 'text-muted'
                   }`}
                 >
@@ -55,12 +55,21 @@ export function BottomNav({ activeTab, onChange }: BottomNavProps) {
               key={item.id}
               type="button"
               onClick={() => onChange(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 min-h-[48px] transition-colors ${
+              aria-label={item.label}
+              className={`flex flex-col items-center justify-center gap-1 min-h-[48px] transition-colors ${
                 active ? 'text-accent' : 'text-muted'
               }`}
             >
-              <Icon className="w-[18px] h-[18px]" strokeWidth={active ? 2.3 : 1.8} />
-              <span className="text-[10px] font-medium leading-none">{item.label}</span>
+              <span
+                className={`flex items-center justify-center w-11 h-7 rounded-full transition-all duration-200 ${
+                  active ? 'bg-accent-soft' : 'bg-transparent'
+                }`}
+              >
+                <Icon className="w-[18px] h-[18px]" strokeWidth={active ? 2.3 : 1.8} />
+              </span>
+              <span className={`text-[10px] leading-none ${active ? 'font-semibold' : 'font-medium'}`}>
+                {item.label}
+              </span>
             </button>
           );
         })}

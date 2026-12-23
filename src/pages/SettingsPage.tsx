@@ -390,7 +390,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   };
 
   return (
-    <div className="max-w-lg mx-auto px-4 pt-4 pb-10 pt-safe space-y-5">
+    <div className="max-w-lg mx-auto px-4 pt-4 pb-10 pt-safe space-y-5 page-enter">
       <header className="flex items-center gap-3">
         <button
           type="button"

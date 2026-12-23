@@ -147,7 +147,7 @@ export function CoachPage() {
   const firstDate = messages.length > 0 ? formatRuDate(messages[0].created_at.slice(0, 10)) : 'Пока нет сообщений';
 
   return (
-    <div className="max-w-lg mx-auto w-full px-4 pt-4 pt-safe" style={{ height: 'calc(100dvh - 4rem)' }}>
+    <div className="max-w-lg mx-auto w-full px-4 pt-4 pt-safe page-enter" style={{ height: 'calc(100dvh - 4rem)' }}>
       <div className="flex flex-col h-full min-h-0">
         <header className="flex items-center justify-between gap-2 pb-2">
           <div className="min-w-0">

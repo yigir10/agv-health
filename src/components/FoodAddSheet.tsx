@@ -423,8 +423,8 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
   const selectedFactor = selectedGramsNum / 100;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center">
-      <div className="w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[92vh] flex flex-col pb-safe">
+    <div className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center">
+      <div className="sheet-panel w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[92vh] flex flex-col pb-safe">
         <div className="flex items-center justify-between px-4 pt-4 pb-3 border-b border-border">
           <h2 className="text-lg font-semibold">Добавить еду</h2>
           <button

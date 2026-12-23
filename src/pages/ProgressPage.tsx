@@ -499,16 +499,16 @@ export function ProgressPage() {
   }, [workouts, sets]);
 
   return (
-    <div className="max-w-lg mx-auto px-4 pt-4 pb-nav-safe pt-safe space-y-4">
+    <div className="max-w-lg mx-auto px-4 pt-4 pb-nav-safe pt-safe space-y-4 page-enter">
       <h1 className="text-2xl font-bold">Прогресс</h1>
 
       <SyncBanner />
 
-      <div className="grid grid-cols-3 gap-1.5 bg-surface p-1 rounded-xl border border-border">
+      <div className="grid grid-cols-3 gap-1.5 bg-surface p-1 rounded-2xl border border-border shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
         <button
           type="button"
           onClick={() => setMode('weight')}
-          className={`min-h-[42px] rounded-lg text-sm font-medium ${
+          className={`min-h-[42px] rounded-xl text-sm font-medium transition-colors ${
             mode === 'weight' ? 'bg-accent text-accent-fg' : 'text-muted'
           }`}
         >
@@ -517,7 +517,7 @@ export function ProgressPage() {
         <button
           type="button"
           onClick={() => setMode('exercises')}
-          className={`min-h-[42px] rounded-lg text-sm font-medium ${
+          className={`min-h-[42px] rounded-xl text-sm font-medium transition-colors ${
             mode === 'exercises' ? 'bg-accent text-accent-fg' : 'text-muted'
           }`}
         >
@@ -526,7 +526,7 @@ export function ProgressPage() {
         <button
           type="button"
           onClick={() => setMode('nutrition')}
-          className={`min-h-[42px] rounded-lg text-sm font-medium ${
+          className={`min-h-[42px] rounded-xl text-sm font-medium transition-colors ${
             mode === 'nutrition' ? 'bg-accent text-accent-fg' : 'text-muted'
           }`}
         >

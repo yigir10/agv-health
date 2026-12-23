@@ -351,7 +351,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
   };
 
   return (
-    <div className="max-w-lg mx-auto px-4 pt-4 pb-nav-safe pt-safe space-y-4">
+    <div className="max-w-lg mx-auto px-4 pt-4 pb-nav-safe pt-safe space-y-4 page-enter">
       <header className="flex items-center justify-between">
         <button
           type="button"
@@ -403,7 +403,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
               </div>
               <div className="h-1.5 rounded-full bg-surface-2 overflow-hidden">
                 <div
-                  className={`h-full ${m.color}`}
+                  className={`bar-fill h-full ${m.color}`}
                   style={{ width: `${Math.min(100, (m.val / Math.max(1, m.goal)) * 100)}%` }}
                 />
               </div>
@@ -565,7 +565,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
       <button
         type="button"
         onClick={() => setSheetMeal(defaultMealByHour())}
-        className="fixed right-4 z-30 w-14 h-14 rounded-2xl bg-accent text-accent-fg flex items-center justify-center active:opacity-85"
+        className="fab fixed right-4 z-30 w-14 h-14 rounded-2xl flex items-center justify-center"
         style={{ bottom: 'calc(76px + env(safe-area-inset-bottom, 0px))' }}
         aria-label="Добавить еду"
       >
@@ -573,8 +573,8 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
       </button>
 
       {copyOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center">
-          <div className="w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[85vh] flex flex-col pb-safe">
+        <div className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center">
+          <div className="sheet-panel w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[85vh] flex flex-col pb-safe">
             <div className="flex items-center justify-between p-4 border-b border-border">
               <h2 className="font-semibold">Скопировать еду из дня</h2>
               <button

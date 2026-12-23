@@ -258,7 +258,7 @@ export function ActiveWorkoutView({
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-bg flex flex-col pt-safe">
+    <div className="screen-enter fixed inset-0 z-50 bg-bg flex flex-col pt-safe">
       <header className="px-4 py-3 border-b border-border flex items-center justify-between gap-2">
         <button
           type="button"
@@ -416,8 +416,8 @@ export function ActiveWorkoutView({
 
       {/* Выбор упражнения */}
       {showPicker && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center">
-          <div className="w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[82vh] flex flex-col pb-safe">
+        <div className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center">
+          <div className="sheet-panel w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[82vh] flex flex-col pb-safe">
             <div className="flex items-center justify-between p-4 border-b border-border">
               <h2 className="font-semibold">Выбрать упражнение</h2>
               <button

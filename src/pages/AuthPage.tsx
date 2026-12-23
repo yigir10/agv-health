@@ -66,10 +66,10 @@ export function AuthPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-6 pt-safe pb-safe">
+    <div className="min-h-screen flex items-center justify-center p-6 pt-safe pb-safe page-enter">
       <div className="w-full max-w-sm space-y-6">
         <div className="text-center space-y-2">
-          <div className="w-16 h-16 rounded-2xl border border-border bg-surface mx-auto flex items-center justify-center font-extrabold tracking-wider text-xl">
+          <div className="logo-mark w-16 h-16 rounded-[22px] mx-auto flex items-center justify-center font-extrabold tracking-wider text-xl text-accent">
             AGV
           </div>
           <h1 className="text-2xl font-bold tracking-tight">AGV HEALTH</h1>

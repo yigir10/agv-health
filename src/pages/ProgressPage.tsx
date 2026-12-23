@@ -14,13 +14,36 @@ import {
 } from 'recharts';
 import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
-import { addDaysISO, computeWeightTrend, formatShortDate, todayISO } from '../lib/dates';
+import {
+  addDaysISO,
+  computeWeightTrend,
+  formatShortDate,
+  getWeekdayISO,
+  todayISO,
+} from '../lib/dates';
 import { fmtNum, parseNum, round1 } from '../lib/numbers';
 import { supabase } from '../lib/supabase';
 import type { Exercise, FoodLog, WeightLog, Workout, WorkoutSet } from '../types/database';
 
 type ProgressMode = 'weight' | 'exercises' | 'nutrition';
 type RangeDays = 30 | 90 | 365 | 0;
+
+function daysBetweenISO(a: string, b: string): number {
+  const [ay, am, ad] = a.split('-').map(Number);
+  const [by, bm, bd] = b.split('-').map(Number);
+  return Math.round(
+    (new Date(by, bm - 1, bd).getTime() - new Date(ay, am - 1, ad).getTime()) / 86_400_000,
+  );
+}
+
+function formatForecastDate(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('ru-RU', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
 
 export function ProgressPage() {
   const { user, profile, refreshProfile, dataVersion, showToast } = useApp();
@@ -190,9 +213,17 @@ export function ProgressPage() {
   }, [exercises, sets]);
 
   const exerciseChart = useMemo(() => {
-    if (!selectedExId) return { points: [] as Array<{ label: string; maxWeight: number }>, pr: null as null | { weight: number; reps: number } };
+    if (!selectedExId) {
+      return {
+        points: [] as Array<{ label: string; maxWeight: number }>,
+        pr: null as null | { weight: number; reps: number },
+        weeklyVolume: [] as Array<{ label: string; volume: number }>,
+        progressPct: null as number | null,
+      };
+    }
     const exSets = sets.filter((s) => s.exercise_id === selectedExId);
     const byDay = new Map<string, number>();
+    const byWeek = new Map<string, number>();
     let best: { weight: number; reps: number } | null = null;
 
     for (const s of exSets) {
@@ -202,6 +233,8 @@ export function ProgressPage() {
       if ((byDay.get(day) ?? -1) < w) {
         byDay.set(day, w);
       }
+      const weekStart = addDaysISO(day, -(getWeekdayISO(day) - 1));
+      byWeek.set(weekStart, (byWeek.get(weekStart) ?? 0) + w * r);
       if (!best || w > best.weight || (w === best.weight && r > best.reps)) {
         best = { weight: w, reps: r };
       }
@@ -214,8 +247,120 @@ export function ProgressPage() {
         maxWeight,
       }));
 
-    return { points, pr: best };
+    const weeklyVolume = Array.from(byWeek.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-12)
+      .map(([week, volume]) => ({
+        label: formatShortDate(week),
+        volume: Math.round(volume),
+      }));
+
+    let progressPct: number | null = null;
+    if (points.length >= 2) {
+      const firstWeight = points[0].maxWeight;
+      const lastWeight = points[points.length - 1].maxWeight;
+      if (firstWeight > 0) {
+        progressPct = Math.round(((lastWeight - firstWeight) / firstWeight) * 100);
+      }
+    }
+
+    return { points, pr: best, weeklyVolume, progressPct };
   }, [sets, selectedExId]);
+
+  const targetWeight =
+    profile?.target_weight_kg != null ? Number(profile.target_weight_kg) : null;
+
+  const bmi = useMemo(() => {
+    const heightCm = profile?.height_cm != null ? Number(profile.height_cm) : null;
+    const currentWeight = latestTrend?.weight_kg ?? latestTrend?.trend ?? null;
+    if (!heightCm || heightCm <= 0 || currentWeight == null) return null;
+    const meters = heightCm / 100;
+    const raw = currentWeight / (meters * meters);
+    if (!Number.isFinite(raw)) return null;
+    const value = Math.round(raw * 10) / 10;
+    let label = 'Норма';
+    if (value < 18.5) label = 'Недостаток веса';
+    else if (value < 25) label = 'Норма';
+    else if (value < 30) label = 'Избыток веса';
+    else label = 'Ожирение';
+    return { value, label };
+  }, [profile?.height_cm, latestTrend]);
+
+  const goalForecast = useMemo(() => {
+    if (targetWeight == null) {
+      return { value: '—', hint: 'Укажи желаемый вес в «Настройках» → «Профиль»' };
+    }
+    if (!latestTrend || !firstTrend || filteredTrend.length < 2) {
+      return { value: '—', hint: 'Нужно больше записей веса для прогноза' };
+    }
+    const diffNow = targetWeight - latestTrend.trend;
+    if (Math.abs(diffNow) <= 0.3) {
+      return { value: 'Цель достигнута', hint: `Сейчас ${fmtNum(latestTrend.trend)} кг` };
+    }
+    const days = daysBetweenISO(firstTrend.log_date, latestTrend.log_date);
+    if (days <= 0) {
+      return { value: '—', hint: 'Нужно больше записей веса для прогноза' };
+    }
+    const rate = (latestTrend.trend - firstTrend.trend) / days;
+    if (Math.abs(rate) < 0.005) {
+      return { value: '—', hint: 'Тренд пока стоит на месте' };
+    }
+    if ((diffNow > 0 && rate < 0) || (diffNow < 0 && rate > 0)) {
+      return { value: '—', hint: 'Тренд идёт не к цели' };
+    }
+    const daysNeeded = Math.ceil(Math.abs(diffNow / rate));
+    if (daysNeeded > 730) {
+      return { value: '—', hint: 'Слишком медленный тренд для прогноза' };
+    }
+    const forecastDate = addDaysISO(latestTrend.log_date, daysNeeded);
+    return {
+      value: formatForecastDate(forecastDate),
+      hint: `Темп ${fmtNum(Math.abs(rate) * 7)} кг в неделю`,
+    };
+  }, [targetWeight, latestTrend, firstTrend, filteredTrend]);
+
+  const monthSummary = useMemo(() => {
+    const cutoff = addDaysISO(todayISO(), -29);
+    const monthWeights = weights
+      .filter((w) => w.log_date >= cutoff)
+      .sort((a, b) => a.log_date.localeCompare(b.log_date));
+    const weightChange =
+      monthWeights.length >= 2
+        ? Number(monthWeights[monthWeights.length - 1].weight_kg) -
+          Number(monthWeights[0].weight_kg)
+        : null;
+
+    const byDay = new Map<string, { kcal: number; protein: number }>();
+    for (const r of foodLogs) {
+      if (r.log_date < cutoff) continue;
+      const cur = byDay.get(r.log_date) ?? { kcal: 0, protein: 0 };
+      cur.kcal += Number(r.kcal);
+      cur.protein += Number(r.protein);
+      byDay.set(r.log_date, cur);
+    }
+    const daysLogged = byDay.size;
+    let avgKcal: number | null = null;
+    let avgProtein: number | null = null;
+    if (daysLogged > 0) {
+      let kcalSum = 0;
+      let proteinSum = 0;
+      for (const v of byDay.values()) {
+        kcalSum += v.kcal;
+        proteinSum += v.protein;
+      }
+      avgKcal = Math.round(kcalSum / daysLogged);
+      avgProtein = Math.round(proteinSum / daysLogged);
+    }
+
+    const workouts30 = workouts.filter((w) => w.finished_at.slice(0, 10) >= cutoff).length;
+    const volume30 = Math.round(
+      sets
+        .filter((s) => s.created_at.slice(0, 10) >= cutoff)
+        .reduce((sum, s) => sum + Number(s.weight) * Number(s.reps), 0),
+    );
+
+    return { weightChange, avgKcal, avgProtein, daysLogged, workouts30, volume30 };
+  }, [weights, foodLogs, workouts, sets]);
 
   const kcalGoal = profile?.kcal_goal ?? 2200;
 
@@ -396,12 +541,28 @@ export function ProgressPage() {
             </div>
           </div>
 
-          <div className="card h-64">
-            {filteredTrend.length === 0 ? (
-              <div className="h-full flex items-center justify-center text-sm text-muted text-center">
-                Запиши вес на экране «Сегодня», чтобы увидеть график и 7-дневный тренд.
+          <div className="grid grid-cols-2 gap-3 tabular-nums">
+            <div className="card">
+              <div className="text-xs text-muted">ИМТ</div>
+              <div className="text-2xl font-bold mt-1">{bmi ? fmtNum(bmi.value) : '—'}</div>
+              <div className="text-[11px] text-muted mt-0.5">
+                {bmi ? bmi.label : 'Укажи рост в «Настройках» → «Профиль»'}
               </div>
-            ) : (
+            </div>
+            <div className="card">
+              <div className="text-xs text-muted">Прогноз цели</div>
+              <div className="text-lg font-bold mt-1 leading-tight">{goalForecast.value}</div>
+              <div className="text-[11px] text-muted mt-0.5">{goalForecast.hint}</div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="card h-64">
+              {filteredTrend.length === 0 ? (
+                <div className="h-full flex items-center justify-center text-sm text-muted text-center">
+                  Запиши вес на экране «Сегодня», чтобы увидеть график и 7-дневный тренд.
+                </div>
+              ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={filteredTrend} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
                   <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
@@ -432,9 +593,71 @@ export function ProgressPage() {
                     strokeWidth={2.5}
                     dot={false}
                   />
+                  {targetWeight != null && (
+                    <ReferenceLine
+                      y={targetWeight}
+                      stroke="var(--ok)"
+                      strokeDasharray="4 4"
+                      ifOverflow="extendDomain"
+                      label={{
+                        value: `Цель ${fmtNum(targetWeight)} кг`,
+                        position: 'insideTopRight',
+                        fill: 'var(--ok)',
+                        fontSize: 11,
+                      }}
+                    />
+                  )}
                 </LineChart>
               </ResponsiveContainer>
             )}
+            </div>
+            {targetWeight != null && (
+              <p className="text-[11px] text-muted px-1">
+                Пунктир — желаемый вес {fmtNum(targetWeight)} кг. Синяя линия — 7-дневный тренд.
+              </p>
+            )}
+          </div>
+
+          <div className="card space-y-2.5 tabular-nums">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-medium">Сводка за 30 дней</h2>
+              {monthSummary.weightChange !== null && (
+                <span
+                  className={`text-xs font-medium ${
+                    monthSummary.weightChange < -0.05
+                      ? 'text-ok'
+                      : monthSummary.weightChange > 0.05
+                        ? 'text-danger'
+                        : 'text-muted'
+                  }`}
+                >
+                  вес {monthSummary.weightChange > 0 ? '+' : ''}
+                  {fmtNum(monthSummary.weightChange)} кг
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-sm">
+              <div>
+                <div className="text-[11px] text-muted">Средние ккал (дни с едой)</div>
+                <div className="font-semibold">
+                  {monthSummary.avgKcal !== null ? `${monthSummary.avgKcal} ккал` : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-muted">Средний белок</div>
+                <div className="font-semibold">
+                  {monthSummary.avgProtein !== null ? `${monthSummary.avgProtein} г` : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-muted">Тренировок</div>
+                <div className="font-semibold">{monthSummary.workouts30}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-muted">Объём, кг поднято</div>
+                <div className="font-semibold">{fmtNum(monthSummary.volume30)}</div>
+              </div>
+            </div>
           </div>
 
           {weights.length > 0 && (
@@ -549,14 +772,30 @@ export function ProgressPage() {
                 ))}
               </select>
 
-              {exerciseChart.pr && (
-                <div className="card flex items-center justify-between tabular-nums">
-                  <span className="text-sm text-muted">Личный рекорд</span>
-                  <span className="text-lg font-bold text-accent">
-                    {exerciseChart.pr.weight} кг × {exerciseChart.pr.reps}
-                  </span>
+              <div className="grid grid-cols-2 gap-3 tabular-nums">
+                {exerciseChart.pr && (
+                  <div className="card">
+                    <div className="text-xs text-muted">Лучший подход</div>
+                    <div className="text-xl font-bold text-accent mt-1">
+                      {exerciseChart.pr.weight} кг × {exerciseChart.pr.reps}
+                    </div>
+                  </div>
+                )}
+                <div className="card">
+                  <div className="text-xs text-muted">Прогресс веса</div>
+                  <div
+                    className={`text-xl font-bold mt-1 ${
+                      exerciseChart.progressPct != null && exerciseChart.progressPct > 0
+                        ? 'text-ok'
+                        : ''
+                    }`}
+                  >
+                    {exerciseChart.progressPct !== null
+                      ? `${exerciseChart.progressPct > 0 ? '+' : ''}${exerciseChart.progressPct}%`
+                      : '—'}
+                  </div>
                 </div>
-              )}
+              </div>
 
               <div className="card h-64">
                 <ResponsiveContainer width="100%" height="100%">
@@ -587,6 +826,40 @@ export function ProgressPage() {
                   </LineChart>
                 </ResponsiveContainer>
               </div>
+
+              {exerciseChart.weeklyVolume.length > 0 && (
+                <div className="card space-y-2">
+                  <h2 className="text-sm font-medium text-muted">Объём по неделям, кг</h2>
+                  <div className="h-44">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={exerciseChart.weeklyVolume}
+                        margin={{ top: 8, right: 8, bottom: 0, left: -18 }}
+                      >
+                        <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
+                        <XAxis dataKey="label" stroke="var(--muted)" fontSize={11} />
+                        <YAxis stroke="var(--muted)" fontSize={11} />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: 'var(--surface-2)',
+                            border: '1px solid var(--border)',
+                            borderRadius: 12,
+                            color: 'var(--text)',
+                            fontSize: 12,
+                          }}
+                        />
+                        <Bar
+                          dataKey="volume"
+                          name="Объём (кг)"
+                          fill="var(--accent)"
+                          radius={[6, 6, 0, 0]}
+                          maxBarSize={22}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>

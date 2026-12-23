@@ -1,4 +1,4 @@
-import { CalendarDays, Play, Plus, Repeat, Trash2, X } from 'lucide-react';
+import { CalendarDays, Pencil, Play, Plus, Repeat, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
@@ -32,8 +32,9 @@ export function GymPage() {
 
   // Конструктор шаблона
   const [showTemplateModal, setShowTemplateModal] = useState(false);
+  const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
   const [tplName, setTplName] = useState('');
-  const [tplItems, setTplItems] = useState<Array<{ exerciseId: string; sets: number }>>([]);
+  const [tplItems, setTplItems] = useState<Array<{ exerciseId: string; sets: number; reps: number }>>([]);
   const [savingTpl, setSavingTpl] = useState(false);
 
   const loadGymData = useCallback(async () => {
@@ -77,18 +78,50 @@ export function GymPage() {
       templateId: tpl.id,
       name: tpl.name,
       startedAt: new Date().toISOString(),
-      exercises: tpl.items.map((it) => ({
-        exerciseId: it.exercise_id,
-        name: exerciseName(it.exercise_id),
-        sets: Array.from({ length: it.target_sets }, () => ({
-          id: safeUUID(),
-          weight: '',
-          reps: '',
-          completed: false,
-        })),
-      })),
+      exercises: tpl.items.map((it) => {
+        const reps = Math.max(1, Math.min(100, Number(it.target_reps) || 10));
+        return {
+          exerciseId: it.exercise_id,
+          name: exerciseName(it.exercise_id),
+          sets: Array.from({ length: it.target_sets }, () => ({
+            id: safeUUID(),
+            weight: '',
+            reps: String(reps),
+            completed: false,
+          })),
+        };
+      }),
     };
     setActiveDraft(draft);
+  };
+
+  const openNewTemplate = () => {
+    setEditingTemplateId(null);
+    setTplName('');
+    setTplItems([]);
+    setShowTemplateModal(true);
+  };
+
+  const openEditTemplate = (tpl: TemplateWithItems) => {
+    setEditingTemplateId(tpl.id);
+    setTplName(tpl.name);
+    setTplItems(
+      [...tpl.items]
+        .sort((a, b) => a.sort_order - b.sort_order)
+        .map((it) => ({
+          exerciseId: it.exercise_id,
+          sets: Math.max(1, Math.min(20, Number(it.target_sets) || 3)),
+          reps: Math.max(1, Math.min(100, Number(it.target_reps) || 10)),
+        })),
+    );
+    setShowTemplateModal(true);
+  };
+
+  const closeTemplateModal = () => {
+    setShowTemplateModal(false);
+    setEditingTemplateId(null);
+    setTplName('');
+    setTplItems([]);
   };
 
   const startEmpty = () => {
@@ -124,38 +157,69 @@ export function GymPage() {
       return;
     }
     setSavingTpl(true);
-    const { data: tpl, error } = await supabase
-      .from('workout_templates')
-      .insert({
-        user_id: user.id,
-        name: tplName.trim(),
-        sort_order: templates.length,
-      })
-      .select('*')
-      .single();
 
-    if (error || !tpl) {
-      setSavingTpl(false);
-      showToast('Не удалось создать шаблон', 'error');
-      return;
+    let templateId = editingTemplateId;
+    if (editingTemplateId) {
+      const { error: updErr } = await supabase
+        .from('workout_templates')
+        .update({ name: tplName.trim() })
+        .eq('id', editingTemplateId)
+        .eq('user_id', user.id);
+      if (updErr) {
+        setSavingTpl(false);
+        showToast('Не удалось сохранить шаблон', 'error');
+        return;
+      }
+      const { error: delErr } = await supabase
+        .from('workout_template_items')
+        .delete()
+        .eq('template_id', editingTemplateId)
+        .eq('user_id', user.id);
+      if (delErr) {
+        setSavingTpl(false);
+        showToast('Не удалось обновить упражнения шаблона', 'error');
+        void loadGymData();
+        return;
+      }
+    } else {
+      const { data: tpl, error } = await supabase
+        .from('workout_templates')
+        .insert({
+          user_id: user.id,
+          name: tplName.trim(),
+          sort_order: templates.length,
+        })
+        .select('*')
+        .single();
+
+      if (error || !tpl) {
+        setSavingTpl(false);
+        showToast('Не удалось создать шаблон', 'error');
+        return;
+      }
+      templateId = (tpl as WorkoutTemplate).id;
     }
 
-    await supabase.from('workout_template_items').insert(
+    const { error: itemsErr } = await supabase.from('workout_template_items').insert(
       tplItems.map((it, idx) => ({
         user_id: user.id,
-        template_id: tpl.id,
+        template_id: templateId,
         exercise_id: it.exerciseId,
         sort_order: idx,
-        target_sets: it.sets,
-        target_reps: 10,
+        target_sets: Math.max(1, Math.min(20, Math.round(it.sets))),
+        target_reps: Math.max(1, Math.min(100, Math.round(it.reps))),
       })),
     );
 
+    const wasEditing = Boolean(editingTemplateId);
     setSavingTpl(false);
-    setShowTemplateModal(false);
-    setTplName('');
-    setTplItems([]);
-    showToast('Шаблон создан', 'ok');
+    if (itemsErr) {
+      showToast('Не удалось сохранить упражнения шаблона', 'error');
+      void loadGymData();
+      return;
+    }
+    closeTemplateModal();
+    showToast(wasEditing ? 'Шаблон сохранён' : 'Шаблон создан', 'ok');
     void loadGymData();
   };
 
@@ -262,7 +326,7 @@ export function GymPage() {
         <button
           type="button"
           className="btn-secondary min-h-[42px] px-3 text-sm"
-          onClick={() => setShowTemplateModal(true)}
+          onClick={openNewTemplate}
         >
           <Plus className="w-4 h-4" /> Шаблон
         </button>
@@ -308,17 +372,32 @@ export function GymPage() {
                 <div>
                   <h3 className="font-semibold text-base">{tpl.name}</h3>
                   <p className="text-xs text-muted mt-1">
-                    {tpl.items.map((it) => exerciseName(it.exercise_id)).join(' · ')}
+                    {tpl.items
+                      .map(
+                        (it) =>
+                          `${exerciseName(it.exercise_id)} ${it.target_sets}×${it.target_reps}`,
+                      )
+                      .join(' · ')}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void deleteTemplate(tpl.id)}
-                  className="w-9 h-9 rounded-lg text-muted flex items-center justify-center"
-                  aria-label="Удалить шаблон"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openEditTemplate(tpl)}
+                    className="w-9 h-9 rounded-lg text-muted flex items-center justify-center"
+                    aria-label="Изменить шаблон"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void deleteTemplate(tpl.id)}
+                    className="w-9 h-9 rounded-lg text-muted flex items-center justify-center"
+                    aria-label="Удалить шаблон"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
               <button
                 type="button"
@@ -394,11 +473,13 @@ export function GymPage() {
         <div className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center">
           <div className="w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[88vh] flex flex-col pb-safe">
             <div className="flex items-center justify-between p-4 border-b border-border">
-              <h2 className="font-semibold">Новый шаблон</h2>
+              <h2 className="font-semibold">
+                {editingTemplateId ? 'Изменить шаблон' : 'Новый шаблон'}
+              </h2>
               <button
                 type="button"
                 className="w-9 h-9 rounded-lg bg-surface-2 flex items-center justify-center text-muted"
-                onClick={() => setShowTemplateModal(false)}
+                onClick={closeTemplateModal}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -435,6 +516,18 @@ export function GymPage() {
                             );
                           }}
                         />
+                        <span className="text-xs text-muted">повт.</span>
+                        <input
+                          className="field min-h-[38px] w-14 px-1 text-center tabular-nums"
+                          inputMode="numeric"
+                          value={String(it.reps)}
+                          onChange={(e) => {
+                            const val = Math.max(1, Math.min(100, Number(e.target.value) || 1));
+                            setTplItems((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, reps: val } : x)),
+                            );
+                          }}
+                        />
                         <button
                           type="button"
                           className="w-9 h-9 rounded-lg text-muted flex items-center justify-center"
@@ -456,7 +549,9 @@ export function GymPage() {
                       key={ex.id}
                       type="button"
                       className="w-full text-left bg-surface-2 border border-border rounded-xl px-3.5 py-2.5 flex items-center justify-between text-sm"
-                      onClick={() => setTplItems((prev) => [...prev, { exerciseId: ex.id, sets: 3 }])}
+                      onClick={() =>
+                        setTplItems((prev) => [...prev, { exerciseId: ex.id, sets: 3, reps: 10 }])
+                      }
                     >
                       <span>{ex.name}</span>
                       <span className="text-xs text-muted">{ex.muscle_group}</span>
@@ -471,7 +566,11 @@ export function GymPage() {
                 disabled={savingTpl}
                 onClick={() => void saveTemplate()}
               >
-                {savingTpl ? 'Сохраняю...' : 'Сохранить шаблон'}
+                {savingTpl
+                  ? 'Сохраняю...'
+                  : editingTemplateId
+                    ? 'Сохранить изменения'
+                    : 'Сохранить шаблон'}
               </button>
             </div>
           </div>

@@ -1,4 +1,4 @@
-import { Trash2 } from 'lucide-react';
+import { Check, Pencil, Scale, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bar,
@@ -15,7 +15,7 @@ import {
 import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
 import { addDaysISO, computeWeightTrend, formatShortDate, todayISO } from '../lib/dates';
-import { fmtNum } from '../lib/numbers';
+import { fmtNum, parseNum, round1 } from '../lib/numbers';
 import { supabase } from '../lib/supabase';
 import type { Exercise, FoodLog, WeightLog, Workout, WorkoutSet } from '../types/database';
 
@@ -33,6 +33,13 @@ export function ProgressPage() {
   const [selectedExId, setSelectedExId] = useState<string>('');
   const [foodLogs, setFoodLogs] = useState<FoodLog[]>([]);
   const [workouts, setWorkouts] = useState<Workout[]>([]);
+  const [newWeightDate, setNewWeightDate] = useState(() => todayISO());
+  const [newWeight, setNewWeight] = useState('');
+  const [addingWeight, setAddingWeight] = useState(false);
+  const [editWeightId, setEditWeightId] = useState<string | null>(null);
+  const [editWeightDate, setEditWeightDate] = useState('');
+  const [editWeightValue, setEditWeightValue] = useState('');
+  const [savingWeightEdit, setSavingWeightEdit] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!user) return;
@@ -102,6 +109,78 @@ export function ProgressPage() {
       return;
     }
     setWeights((prev) => prev.filter((w) => w.id !== id));
+    await refreshProfile();
+  };
+
+  const addWeightForDate = async () => {
+    if (!user) return;
+    const val = round1(parseNum(newWeight));
+    if (val < 20 || val > 350) {
+      showToast('Введи корректный вес в кг', 'info');
+      return;
+    }
+    if (!newWeightDate) {
+      showToast('Выбери дату', 'info');
+      return;
+    }
+    setAddingWeight(true);
+    const { error } = await supabase
+      .from('weight_logs')
+      .upsert(
+        { user_id: user.id, log_date: newWeightDate, weight_kg: val },
+        { onConflict: 'user_id,log_date' },
+      );
+    setAddingWeight(false);
+    if (error) {
+      showToast('Не удалось сохранить вес', 'error');
+      return;
+    }
+    setNewWeight('');
+    showToast('Вес сохранён', 'ok');
+    await refreshProfile();
+    void loadData();
+  };
+
+  const startEditWeight = (w: WeightLog) => {
+    setEditWeightId(w.id);
+    setEditWeightDate(w.log_date);
+    setEditWeightValue(String(Number(w.weight_kg)));
+  };
+
+  const saveWeightEdit = async (w: WeightLog) => {
+    if (!user) return;
+    const val = round1(parseNum(editWeightValue));
+    if (val < 20 || val > 350) {
+      showToast('Введи корректный вес в кг', 'info');
+      return;
+    }
+    if (!editWeightDate) {
+      showToast('Выбери дату', 'info');
+      return;
+    }
+    const sameDateOther = weights.find((x) => x.id !== w.id && x.log_date === editWeightDate);
+    if (sameDateOther) {
+      showToast('На эту дату уже есть другая запись веса', 'info');
+      return;
+    }
+    setSavingWeightEdit(true);
+    const { error } = await supabase
+      .from('weight_logs')
+      .update({ log_date: editWeightDate, weight_kg: val })
+      .eq('id', w.id)
+      .eq('user_id', user.id);
+    setSavingWeightEdit(false);
+    if (error) {
+      showToast('Не удалось сохранить запись веса', 'error');
+      return;
+    }
+    setWeights((prev) =>
+      prev
+        .map((x) => (x.id === w.id ? { ...x, log_date: editWeightDate, weight_kg: val } : x))
+        .sort((a, b) => a.log_date.localeCompare(b.log_date)),
+    );
+    setEditWeightId(null);
+    showToast('Запись веса сохранена', 'ok');
     await refreshProfile();
   };
 
@@ -259,6 +338,38 @@ export function ProgressPage() {
             ))}
           </div>
 
+          <div className="card space-y-3">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <Scale className="w-4 h-4 text-accent" />
+              <span>Записать вес за дату</span>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="date"
+                className="field flex-1 min-w-0"
+                value={newWeightDate}
+                max={todayISO()}
+                onChange={(e) => setNewWeightDate(e.target.value || todayISO())}
+                aria-label="Дата веса"
+              />
+              <input
+                className="field w-24 shrink-0 tabular-nums"
+                inputMode="decimal"
+                placeholder="кг"
+                value={newWeight}
+                onChange={(e) => setNewWeight(e.target.value)}
+              />
+            </div>
+            <button
+              type="button"
+              className="btn-primary w-full min-h-[44px]"
+              disabled={addingWeight || !newWeight.trim()}
+              onClick={() => void addWeightForDate()}
+            >
+              {addingWeight ? 'Сохраняю...' : 'Сохранить вес'}
+            </button>
+          </div>
+
           <div className="grid grid-cols-2 gap-3 tabular-nums">
             <div className="card">
               <div className="text-xs text-muted">Среднее за 7 дней</div>
@@ -331,19 +442,70 @@ export function ProgressPage() {
               <h2 className="text-sm font-medium text-muted">История записей</h2>
               <div className="divide-y divide-border max-h-60 overflow-y-auto">
                 {[...weights].reverse().slice(0, 30).map((w) => (
-                  <div key={w.id} className="py-2 flex items-center justify-between tabular-nums">
-                    <span className="text-sm text-muted">{formatShortDate(w.log_date)}</span>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold">{fmtNum(w.weight_kg)} кг</span>
-                      <button
-                        type="button"
-                        onClick={() => void deleteWeight(w.id)}
-                        className="w-8 h-8 rounded-lg text-muted flex items-center justify-center"
-                        aria-label="Удалить запись веса"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
+                  <div key={w.id} className="py-2 tabular-nums">
+                    {editWeightId === w.id ? (
+                      <div className="space-y-2">
+                        <div className="flex gap-2">
+                          <input
+                            type="date"
+                            className="field flex-1 min-w-0 min-h-[40px] px-2"
+                            value={editWeightDate}
+                            max={todayISO()}
+                            onChange={(e) => setEditWeightDate(e.target.value)}
+                            aria-label="Дата записи веса"
+                          />
+                          <input
+                            className="field w-20 shrink-0 min-h-[40px] px-2 text-center"
+                            inputMode="decimal"
+                            value={editWeightValue}
+                            onChange={(e) => setEditWeightValue(e.target.value)}
+                            aria-label="Вес в кг"
+                          />
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            className="btn-primary flex-1 min-h-[40px] text-sm"
+                            disabled={savingWeightEdit}
+                            onClick={() => void saveWeightEdit(w)}
+                          >
+                            <Check className="w-4 h-4" />
+                            {savingWeightEdit ? 'Сохраняю...' : 'Сохранить'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-secondary min-h-[40px] px-3 text-sm"
+                            onClick={() => setEditWeightId(null)}
+                            aria-label="Отменить редактирование"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm text-muted">{formatShortDate(w.log_date)}</span>
+                        <div className="flex items-center gap-1">
+                          <span className="text-sm font-semibold">{fmtNum(w.weight_kg)} кг</span>
+                          <button
+                            type="button"
+                            onClick={() => startEditWeight(w)}
+                            className="w-8 h-8 rounded-lg text-muted flex items-center justify-center"
+                            aria-label="Изменить запись веса"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void deleteWeight(w.id)}
+                            className="w-8 h-8 rounded-lg text-muted flex items-center justify-center"
+                            aria-label="Удалить запись веса"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

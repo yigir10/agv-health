@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Copy, Plus, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, Plus, Star, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { FoodAddSheet } from '../components/FoodAddSheet';
 import { SyncBanner } from '../components/SyncBanner';
@@ -7,21 +7,42 @@ import {
   addDaysISO,
   defaultMealByHour,
   formatRuDate,
+  formatShortDate,
   MEAL_LABELS,
   MEAL_ORDER,
   todayISO,
 } from '../lib/dates';
 import { fmtNum, parseNum, round1 } from '../lib/numbers';
 import { supabase } from '../lib/supabase';
-import type { FoodLog, MealType } from '../types/database';
+import type { FoodItem, FoodLog, MealType } from '../types/database';
 
-export function FoodPage() {
+interface FoodPageProps {
+  quickAdd?: boolean;
+  onQuickAddHandled?: () => void;
+}
+
+export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps) {
   const { user, profile, showToast, dataVersion } = useApp();
   const [date, setDate] = useState(() => todayISO());
   const [logs, setLogs] = useState<FoodLog[]>([]);
   const [sheetMeal, setSheetMeal] = useState<MealType | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editGrams, setEditGrams] = useState('');
+  const [quickFoods, setQuickFoods] = useState<FoodItem[]>([]);
+  const [quickMeal, setQuickMeal] = useState<MealType>(() => defaultMealByHour());
+  const [addingQuick, setAddingQuick] = useState<string | null>(null);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [copySourceDate, setCopySourceDate] = useState('');
+  const [copyPreview, setCopyPreview] = useState<
+    Array<{ meal: MealType; count: number; kcal: number }> | null
+  >(null);
+  const [copyingDay, setCopyingDay] = useState(false);
+
+  useEffect(() => {
+    if (!quickAdd) return;
+    setSheetMeal(defaultMealByHour());
+    onQuickAddHandled?.();
+  }, [quickAdd, onQuickAddHandled]);
 
   const loadLogs = useCallback(async () => {
     if (!user) return;
@@ -37,6 +58,85 @@ export function FoodPage() {
   useEffect(() => {
     void loadLogs();
   }, [loadLogs, dataVersion]);
+
+  const loadQuickFoods = useCallback(async () => {
+    if (!user) return;
+    const { data } = await supabase
+      .from('foods')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('is_favorite', { ascending: false })
+      .order('last_used_at', { ascending: false })
+      .limit(8);
+    if (data) setQuickFoods(data as FoodItem[]);
+  }, [user]);
+
+  useEffect(() => {
+    void loadQuickFoods();
+  }, [loadQuickFoods, dataVersion]);
+
+  useEffect(() => {
+    if (!copyOpen || !user || !copySourceDate) return;
+    let cancelled = false;
+    supabase
+      .from('food_logs')
+      .select('meal_type, kcal')
+      .eq('user_id', user.id)
+      .eq('log_date', copySourceDate)
+      .then(({ data }) => {
+        if (cancelled) return;
+        const rows = (data ?? []) as Array<{ meal_type: MealType; kcal: number }>;
+        setCopyPreview(
+          MEAL_ORDER.map((m) => {
+            const arr = rows.filter((r) => r.meal_type === m);
+            return {
+              meal: m,
+              count: arr.length,
+              kcal: Math.round(arr.reduce((s, r) => s + Number(r.kcal), 0)),
+            };
+          }),
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [copyOpen, copySourceDate, user]);
+
+  const addQuickFood = async (food: FoodItem) => {
+    if (!user) return;
+    setAddingQuick(food.id);
+    const { error } = await supabase.from('food_logs').insert({
+      user_id: user.id,
+      log_date: date,
+      meal_type: quickMeal,
+      food_id: food.id,
+      name: food.name,
+      grams: 100,
+      kcal: round1(Number(food.kcal_per_100)),
+      protein: round1(Number(food.protein_per_100)),
+      fat: round1(Number(food.fat_per_100)),
+      carbs: round1(Number(food.carbs_per_100)),
+    });
+    if (error) {
+      setAddingQuick(null);
+      showToast('Не удалось добавить запись', 'error');
+      return;
+    }
+    await supabase
+      .from('foods')
+      .update({ last_used_at: new Date().toISOString() })
+      .eq('id', food.id);
+    setAddingQuick(null);
+    showToast(`Добавлено: ${food.name}, 100 г`, 'ok');
+    void loadLogs();
+    void loadQuickFoods();
+  };
+
+  const openCopyModal = () => {
+    setCopyPreview(null);
+    setCopySourceDate(addDaysISO(date, -1));
+    setCopyOpen(true);
+  };
 
   const totals = logs.reduce(
     (acc, r) => ({
@@ -92,19 +192,28 @@ export function FoodPage() {
     setLogs((prev) => prev.map((x) => (x.id === entry.id ? { ...x, ...updated } : x)));
   };
 
-  const copyYesterdayMeal = async (meal: MealType) => {
-    if (!user) return;
-    const yesterday = addDaysISO(date, -1);
-    const { data } = await supabase
+  const copyMealFromDate = async (meal: MealType, sourceDate: string, silent = false) => {
+    if (!user) return 0;
+    if (sourceDate === date) {
+      showToast('Выбери другой день для копирования', 'info');
+      return 0;
+    }
+    const { data, error: readErr } = await supabase
       .from('food_logs')
       .select('name, food_id, grams, kcal, protein, fat, carbs')
       .eq('user_id', user.id)
-      .eq('log_date', yesterday)
+      .eq('log_date', sourceDate)
       .eq('meal_type', meal);
 
+    if (readErr) {
+      showToast('Не удалось прочитать еду за этот день', 'error');
+      return 0;
+    }
     if (!data || data.length === 0) {
-      showToast('Вчера в этом приёме было пусто', 'info');
-      return;
+      if (!silent) {
+        showToast(`На ${formatShortDate(sourceDate)} в этом приёме было пусто`, 'info');
+      }
+      return 0;
     }
 
     const { error } = await supabase.from('food_logs').insert(
@@ -123,9 +232,58 @@ export function FoodPage() {
     );
     if (error) {
       showToast('Не удалось скопировать приём', 'error');
+      return 0;
+    }
+    if (!silent) {
+      showToast(`Скопировано за ${formatShortDate(sourceDate)}`, 'ok');
+    }
+    void loadLogs();
+    return data.length;
+  };
+
+  const copyWholeDay = async (sourceDate: string) => {
+    if (!user || copyingDay) return;
+    if (sourceDate === date) {
+      showToast('Выбери другой день для копирования', 'info');
       return;
     }
-    showToast('Скопировано со вчерашнего дня', 'ok');
+    setCopyingDay(true);
+    const { data, error: readErr } = await supabase
+      .from('food_logs')
+      .select('meal_type, name, food_id, grams, kcal, protein, fat, carbs')
+      .eq('user_id', user.id)
+      .eq('log_date', sourceDate);
+    if (readErr) {
+      setCopyingDay(false);
+      showToast('Не удалось прочитать еду за этот день', 'error');
+      return;
+    }
+    if (!data || data.length === 0) {
+      setCopyingDay(false);
+      showToast(`На ${formatShortDate(sourceDate)} еды не было`, 'info');
+      return;
+    }
+    const { error } = await supabase.from('food_logs').insert(
+      data.map((r) => ({
+        user_id: user.id,
+        log_date: date,
+        meal_type: r.meal_type,
+        food_id: r.food_id,
+        name: r.name,
+        grams: r.grams,
+        kcal: r.kcal,
+        protein: r.protein,
+        fat: r.fat,
+        carbs: r.carbs,
+      })),
+    );
+    setCopyingDay(false);
+    if (error) {
+      showToast('Не удалось скопировать день', 'error');
+      return;
+    }
+    showToast(`Скопировано за ${formatShortDate(sourceDate)}: ${data.length} записей`, 'ok');
+    setCopyOpen(false);
     void loadLogs();
   };
 
@@ -191,6 +349,62 @@ export function FoodPage() {
         </div>
       </div>
 
+      <button
+        type="button"
+        className="btn-secondary w-full min-h-[44px] text-sm"
+        onClick={openCopyModal}
+      >
+        <Copy className="w-4 h-4" />
+        Скопировать еду из другого дня
+      </button>
+
+      {quickFoods.length > 0 && (
+        <section className="card space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <Star className="w-4 h-4 text-accent" />
+              <span>Быстрое добавление</span>
+            </div>
+            <span className="text-[11px] text-muted">100 г в один тап</span>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {MEAL_ORDER.map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`min-h-[38px] rounded-xl text-xs font-medium border ${
+                  quickMeal === m
+                    ? 'border-accent bg-accent-soft text-text'
+                    : 'border-border bg-surface-2 text-muted'
+                }`}
+                onClick={() => setQuickMeal(m)}
+              >
+                {MEAL_LABELS[m]}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {quickFoods.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                disabled={addingQuick === f.id}
+                onClick={() => void addQuickFood(f)}
+                className="min-h-[40px] px-3 rounded-xl bg-surface-2 border border-border text-xs flex items-center gap-1.5 active:opacity-80 disabled:opacity-50"
+              >
+                {f.is_favorite && (
+                  <Star className="w-3.5 h-3.5 text-accent shrink-0" fill="currentColor" />
+                )}
+                <span>{f.name}</span>
+                <span className="text-muted tabular-nums">
+                  {addingQuick === f.id ? '...' : `${Math.round(Number(f.kcal_per_100))} ккал`}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       <div className="space-y-3">
         {MEAL_ORDER.map((meal) => {
           const mealLogs = logs.filter((r) => r.meal_type === meal);
@@ -205,7 +419,7 @@ export function FoodPage() {
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => void copyYesterdayMeal(meal)}
+                    onClick={() => void copyMealFromDate(meal, addDaysISO(date, -1))}
                     className="h-9 px-2 rounded-lg text-xs text-muted bg-surface-2 border border-border flex items-center gap-1"
                     title="Повторить вчерашний"
                   >
@@ -291,6 +505,73 @@ export function FoodPage() {
       >
         <Plus className="w-7 h-7" strokeWidth={2.5} />
       </button>
+
+      {copyOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center">
+          <div className="w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[85vh] flex flex-col pb-safe">
+            <div className="flex items-center justify-between p-4 border-b border-border">
+              <h2 className="font-semibold">Скопировать еду из дня</h2>
+              <button
+                type="button"
+                className="w-9 h-9 rounded-lg bg-surface-2 flex items-center justify-center text-muted"
+                onClick={() => setCopyOpen(false)}
+                aria-label="Закрыть"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-4 overflow-y-auto">
+              <div className="space-y-1.5">
+                <label className="text-xs text-muted block">День-источник</label>
+                <input
+                  type="date"
+                  className="field w-full"
+                  value={copySourceDate}
+                  max={date}
+                  onChange={(e) => setCopySourceDate(e.target.value)}
+                />
+              </div>
+              {copyPreview && (
+                <div className="space-y-2">
+                  {copyPreview.map((p) => (
+                    <div
+                      key={p.meal}
+                      className="flex items-center justify-between gap-2 bg-surface-2 border border-border rounded-xl px-3 py-2"
+                    >
+                      <div>
+                        <div className="text-sm font-medium">{MEAL_LABELS[p.meal]}</div>
+                        <div className="text-xs text-muted tabular-nums">
+                          {p.count > 0 ? `${p.count} записей · ${p.kcal} ккал` : 'пусто'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-secondary min-h-[38px] px-3 text-xs shrink-0"
+                        disabled={p.count === 0}
+                        onClick={() => {
+                          void copyMealFromDate(p.meal, copySourceDate).then((n) => {
+                            if (n > 0) setCopyOpen(false);
+                          });
+                        }}
+                      >
+                        Копировать
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    className="btn-primary w-full min-h-[44px]"
+                    disabled={copyingDay || !copyPreview.some((p) => p.count > 0)}
+                    onClick={() => void copyWholeDay(copySourceDate)}
+                  >
+                    {copyingDay ? 'Копирую...' : 'Скопировать весь день'}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {sheetMeal && (
         <FoodAddSheet

@@ -282,6 +282,7 @@ async function callGemini(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(75_000),
   });
   if (!res.ok) {
     throw new Error(`Gemini error (${res.status}): ${(await res.text()).slice(0, 500)}`);
@@ -318,6 +319,7 @@ async function callOpenAIResponses(
       tools: [{ type: 'web_search' }],
       temperature: 0.7,
     }),
+    signal: AbortSignal.timeout(75_000),
   });
   if (!res.ok) {
     throw new Error(`OpenAI error (${res.status}): ${(await res.text()).slice(0, 500)}`);
@@ -368,6 +370,7 @@ async function callOpenAI(
       response_format: { type: 'json_object' },
       messages: [{ role: 'system', content: systemPrompt }, ...history],
     }),
+    signal: AbortSignal.timeout(75_000),
   });
   if (!res.ok) {
     throw new Error(`OpenAI error (${res.status}): ${(await res.text()).slice(0, 500)}`);
@@ -404,6 +407,7 @@ async function callAnthropic(
       'anthropic-version': '2023-06-01',
     },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(75_000),
   });
   if (!res.ok) {
     throw new Error(`Anthropic error (${res.status}): ${(await res.text()).slice(0, 500)}`);
@@ -641,7 +645,7 @@ Deno.serve(async (req) => {
       });
     }
 
-    const body = (await req.json()) as { message?: string };
+    const body = (await req.json()) as { message?: string; stream?: boolean };
     const message = (body.message ?? '').trim();
     if (!message) {
       return new Response(JSON.stringify({ error: 'Напиши сообщение для коча.' }), {
@@ -1208,6 +1212,53 @@ Deno.serve(async (req) => {
       throw new Error(`Не удалось сохранить ответ: ${assistantErr.message}`);
     }
 
+    if (body.stream) {
+      const encoder = new TextEncoder();
+      const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          try {
+            const chunkSize = 90;
+            for (let i = 0; i < content.length; i += chunkSize) {
+              const text = content.slice(i, i + chunkSize);
+              controller.enqueue(
+                encoder.encode(`data: ${JSON.stringify({ type: 'delta', text })}\n\n`),
+              );
+              await sleep(10);
+            }
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({
+                  type: 'done',
+                  reply: content,
+                  tokens: totalTokens,
+                  actions_done: actionsDone,
+                  actions_error: actionsError,
+                })}\n\n`,
+              ),
+            );
+          } catch (e) {
+            console.error('ai-coach: stream failed:', e);
+          } finally {
+            try {
+              controller.close();
+            } catch {
+              // поток уже закрыт
+            }
+          }
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        },
+      });
+    }
+
     return new Response(
       JSON.stringify({
         reply: content,
@@ -1221,7 +1272,14 @@ Deno.serve(async (req) => {
       },
     );
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Внутренняя ошибка ИИ-коча';
+    const isTimeout =
+      err instanceof Error &&
+      (err.name === 'TimeoutError' || err.name === 'AbortError');
+    const message = isTimeout
+      ? 'Коч думает слишком долго. Попробуй ещё раз или упрости вопрос.'
+      : err instanceof Error
+        ? err.message
+        : 'Внутренняя ошибка ИИ-коча';
     console.error('ai-coach error:', message, err);
     return new Response(JSON.stringify({ error: message }), {
       status: 500,

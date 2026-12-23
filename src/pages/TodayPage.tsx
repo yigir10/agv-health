@@ -1,4 +1,4 @@
-import { Check, Dumbbell, Play, Scale, Settings } from 'lucide-react';
+import { Check, Dumbbell, Play, Plus, Scale, Settings } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
@@ -11,11 +11,13 @@ import type { AppTab, FoodLog, WeightLog } from '../types/database';
 interface TodayPageProps {
   onNavigate: (tab: AppTab) => void;
   onOpenSettings: () => void;
+  onAddFood: () => void;
 }
 
-export function TodayPage({ onNavigate, onOpenSettings }: TodayPageProps) {
+export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPageProps) {
   const { user, profile, showToast, refreshProfile, dataVersion } = useApp();
   const [today, setToday] = useState(() => todayISO());
+  const [weightDate, setWeightDate] = useState(() => todayISO());
   const [activeDraftName, setActiveDraftName] = useState<string | null>(() => loadActiveDraft()?.name ?? null);
 
   useEffect(() => {
@@ -47,13 +49,7 @@ export function TodayPage({ onNavigate, onOpenSettings }: TodayPageProps) {
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
 
-    const [weightRes, foodRes, workoutRes, weightHistRes] = await Promise.all([
-      supabase
-        .from('weight_logs')
-        .select('weight_kg')
-        .eq('user_id', user.id)
-        .eq('log_date', today)
-        .maybeSingle(),
+    const [foodRes, workoutRes, weightHistRes] = await Promise.all([
       supabase
         .from('food_logs')
         .select('kcal, protein, fat, carbs')
@@ -72,12 +68,6 @@ export function TodayPage({ onNavigate, onOpenSettings }: TodayPageProps) {
         .order('log_date', { ascending: false })
         .limit(30),
     ]);
-
-    if (weightRes.data) {
-      const w = Number(weightRes.data.weight_kg);
-      setTodayWeight(w);
-      setWeightInput(String(w));
-    }
 
     const rows = (foodRes.data ?? []) as Pick<FoodLog, 'kcal' | 'protein' | 'fat' | 'carbs'>[];
     const sums = rows.reduce(
@@ -124,6 +114,32 @@ export function TodayPage({ onNavigate, onOpenSettings }: TodayPageProps) {
     void loadData();
   }, [loadData, dataVersion]);
 
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const run = async () => {
+      const { data } = await supabase
+        .from('weight_logs')
+        .select('weight_kg')
+        .eq('user_id', user.id)
+        .eq('log_date', weightDate)
+        .maybeSingle();
+      if (cancelled) return;
+      if (data) {
+        const w = Number(data.weight_kg);
+        setTodayWeight(w);
+        setWeightInput(String(w));
+      } else {
+        setTodayWeight(null);
+        setWeightInput('');
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, weightDate, dataVersion]);
+
   const saveWeight = async () => {
     if (!user) return;
     const val = round1(parseNum(weightInput));
@@ -131,11 +147,15 @@ export function TodayPage({ onNavigate, onOpenSettings }: TodayPageProps) {
       showToast('Введи корректный вес в кг', 'info');
       return;
     }
+    if (!weightDate) {
+      showToast('Выбери дату', 'info');
+      return;
+    }
     setSavingWeight(true);
     setTodayWeight(val);
 
     if (!navigator.onLine) {
-      enqueueWeight({ user_id: user.id, log_date: today, weight_kg: val });
+      enqueueWeight({ user_id: user.id, log_date: weightDate, weight_kg: val });
       setSavingWeight(false);
       showToast('Нет сети — вес сохранён в очередь', 'info');
       return;
@@ -144,13 +164,13 @@ export function TodayPage({ onNavigate, onOpenSettings }: TodayPageProps) {
     const { error } = await supabase
       .from('weight_logs')
       .upsert(
-        { user_id: user.id, log_date: today, weight_kg: val },
+        { user_id: user.id, log_date: weightDate, weight_kg: val },
         { onConflict: 'user_id,log_date' },
       );
 
     setSavingWeight(false);
     if (error) {
-      enqueueWeight({ user_id: user.id, log_date: today, weight_kg: val });
+      enqueueWeight({ user_id: user.id, log_date: weightDate, weight_kg: val });
       showToast('Сохранено локально, отправим позже', 'info');
     } else {
       await refreshProfile();
@@ -182,11 +202,7 @@ export function TodayPage({ onNavigate, onOpenSettings }: TodayPageProps) {
       <SyncBanner />
 
       {/* Питание */}
-      <button
-        type="button"
-        onClick={() => onNavigate('food')}
-        className="card w-full text-left space-y-4 active:opacity-85 transition-opacity"
-      >
+      <div className="card space-y-4">
         <div className="flex items-end justify-between">
           <div>
             <p className="text-xs text-muted mb-1">Питание</p>
@@ -229,17 +245,69 @@ export function TodayPage({ onNavigate, onOpenSettings }: TodayPageProps) {
             );
           })}
         </div>
-      </button>
+
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
+          {[
+            { label: 'Белки', left: Math.round(pGoal - foodTotals.protein) },
+            { label: 'Жиры', left: Math.round(fGoal - foodTotals.fat) },
+            { label: 'Углеводы', left: Math.round(cGoal - foodTotals.carbs) },
+          ].map((m) => (
+            <span key={m.label} className={m.left < 0 ? 'text-danger' : 'text-muted'}>
+              {m.label}:{' '}
+              <span className="font-medium">
+                {m.left >= 0 ? `добрать ${m.left} г` : `перебор ${Math.abs(m.left)} г`}
+              </span>
+            </span>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            className="btn-primary min-h-[44px] text-sm"
+            onClick={onAddFood}
+          >
+            <Plus className="w-4 h-4" />
+            Добавить еду
+          </button>
+          <button
+            type="button"
+            className="btn-secondary min-h-[44px] text-sm"
+            onClick={() => onNavigate('food')}
+          >
+            Дневник еды
+          </button>
+        </div>
+      </div>
 
       {/* Вес тела */}
       <div className="card space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-medium">
             <Scale className="w-4 h-4 text-accent" />
-            <span>Вес сегодня</span>
+            <span>Вес тела</span>
           </div>
           {todayWeight !== null && (
             <span className="text-lg font-bold tabular-nums">{fmtNum(todayWeight)} кг</span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            type="date"
+            className="field flex-1 min-w-0"
+            value={weightDate}
+            max={today}
+            onChange={(e) => setWeightDate(e.target.value || today)}
+            aria-label="Дата веса"
+          />
+          {weightDate !== today && (
+            <button
+              type="button"
+              className="shrink-0 min-h-[44px] px-3 text-xs font-medium text-accent"
+              onClick={() => setWeightDate(today)}
+            >
+              Сегодня
+            </button>
           )}
         </div>
         {weekDelta !== null && (

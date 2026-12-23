@@ -16,6 +16,7 @@ export default function App() {
   const { session, loading, recoveryMode } = useApp();
   const [activeTab, setActiveTab] = useState<AppTab>('today');
   const [showSettings, setShowSettings] = useState(false);
+  const [foodQuickAdd, setFoodQuickAdd] = useState(false);
 
   if (loading) {
     return (
@@ -55,9 +56,20 @@ export default function App() {
   return (
     <>
       <Toast />
-      {activeTab === 'today' && <TodayPage onNavigate={setActiveTab} onOpenSettings={() => setShowSettings(true)} />}
+      {activeTab === 'today' && (
+        <TodayPage
+          onNavigate={setActiveTab}
+          onOpenSettings={() => setShowSettings(true)}
+          onAddFood={() => {
+            setFoodQuickAdd(true);
+            setActiveTab('food');
+          }}
+        />
+      )}
       {activeTab === 'gym' && <GymPage />}
-      {activeTab === 'food' && <FoodPage />}
+      {activeTab === 'food' && (
+        <FoodPage quickAdd={foodQuickAdd} onQuickAddHandled={() => setFoodQuickAdd(false)} />
+      )}
       {activeTab === 'progress' && <ProgressPage />}
       {activeTab === 'coach' && <CoachPage />}
       <BottomNav activeTab={activeTab} onChange={setActiveTab} />

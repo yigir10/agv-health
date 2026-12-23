@@ -19,6 +19,8 @@ const SUGGESTIONS = [
   'Запиши мой вес 82 кг',
   'Как мне добрать белок?',
   'Проанализируй мой вес за месяц',
+  'Что съесть на ужин?',
+  'Придумай тренировку на сегодня',
 ];
 
 function sizeKb(parts: string[]): string {
@@ -36,6 +38,7 @@ export function CoachPage() {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [streamText, setStreamText] = useState('');
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   const loadMessages = useCallback(async () => {
@@ -67,7 +70,7 @@ export function CoachPage() {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' });
-  }, [messages, sending]);
+  }, [messages, sending, streamText]);
 
   const send = async (raw?: string) => {
     const text = (raw ?? input).trim();
@@ -82,8 +85,11 @@ export function CoachPage() {
     };
     setMessages((prev) => [...prev, optimistic]);
     setSending(true);
+    setStreamText('');
     try {
-      await askCoach(text);
+      await askCoach(text, (chunk) => {
+        setStreamText((prev) => prev + chunk);
+      });
       await loadMessages();
       await loadAllMemories();
     } catch (err) {
@@ -91,6 +97,7 @@ export function CoachPage() {
       await loadMessages();
     } finally {
       setSending(false);
+      setStreamText('');
     }
   };
 
@@ -304,13 +311,32 @@ export function CoachPage() {
               )}
               {sending && (
                 <div className="flex justify-start">
-                  <div className="rounded-2xl px-3.5 py-2.5 text-sm bg-surface border border-border text-muted">
-                    Думаю...
+                  <div className="max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm bg-surface border border-border text-text whitespace-pre-wrap break-words">
+                    {streamText ? (
+                      streamText
+                    ) : (
+                      <span className="text-muted">Думаю...</span>
+                    )}
                   </div>
                 </div>
               )}
               <div ref={bottomRef} />
             </div>
+
+            {messages.length > 0 && !sending && (
+              <div className="flex gap-2 overflow-x-auto pb-2 -mx-4 px-4">
+                {SUGGESTIONS.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className="shrink-0 min-h-[36px] px-3 rounded-xl bg-surface-2 border border-border text-xs text-muted"
+                    onClick={() => void send(s)}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="pt-2 pb-2 border-t border-border flex items-end gap-2">
               <textarea

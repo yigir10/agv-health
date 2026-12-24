@@ -25,6 +25,17 @@ interface ParsedItem {
   note?: string;
 }
 
+const MAX_IMAGE_BASE64_LENGTH = 8 * 1024 * 1024;
+
+class AiProviderError extends Error {
+  providerStatus: number;
+  constructor(providerStatus: number) {
+    super(`Провайдер ИИ вернул ошибку (${providerStatus})`);
+    this.name = 'AiProviderError';
+    this.providerStatus = providerStatus;
+  }
+}
+
 function getPublishableKey(): string {
   const rawNew = Deno.env.get('SUPABASE_PUBLISHABLE_KEYS');
   if (rawNew) {
@@ -303,7 +314,8 @@ async function callGemini(
   });
   if (!res.ok) {
     const detail = (await res.text()).replaceAll(apiKey, '***');
-    throw new Error(`Gemini error (${res.status}): ${detail}`);
+    console.error(`ai-food-parse: Gemini error (${res.status}):`, detail);
+    throw new AiProviderError(res.status);
   }
   const data = (await res.json()) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
@@ -339,7 +351,8 @@ async function callOpenAI(
   });
   if (!res.ok) {
     const detail = (await res.text()).replaceAll(apiKey, '***');
-    throw new Error(`OpenAI error (${res.status}): ${detail}`);
+    console.error(`ai-food-parse: OpenAI error (${res.status}):`, detail);
+    throw new AiProviderError(res.status);
   }
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
@@ -378,7 +391,8 @@ async function callAnthropic(
   });
   if (!res.ok) {
     const detail = (await res.text()).replaceAll(apiKey, '***');
-    throw new Error(`Anthropic error (${res.status}): ${detail}`);
+    console.error(`ai-food-parse: Anthropic error (${res.status}):`, detail);
+    throw new AiProviderError(res.status);
   }
   const data = (await res.json()) as {
     content?: Array<{ type?: string; text?: string }>;
@@ -422,6 +436,19 @@ Deno.serve(async (req) => {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
+    }
+
+    if (
+      typeof body.imageBase64 === 'string' &&
+      body.imageBase64.length > MAX_IMAGE_BASE64_LENGTH
+    ) {
+      return new Response(
+        JSON.stringify({ error: 'Фото слишком большое. Выбери фото поменьше или сожми его.' }),
+        {
+          status: 413,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        },
+      );
     }
 
     let provider = (Deno.env.get('AI_PROVIDER') ?? 'gemini').toLowerCase();
@@ -570,11 +597,25 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   } catch (err) {
+    if (err instanceof AiProviderError) {
+      const clientMessage =
+        err.providerStatus === 401 || err.providerStatus === 403
+          ? 'Сервис ИИ не принял ключ. Проверь ключ в настройках и сохрани заново.'
+          : 'Сервис ИИ временно недоступен. Попробуй ещё раз позже.';
+      console.error('ai-food-parse: provider error:', err.providerStatus, err.message);
+      return new Response(JSON.stringify({ error: clientMessage }), {
+        status: 502,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
     const message = err instanceof Error ? err.message : 'Внутренняя ошибка ИИ-сервиса';
     console.error('ai-food-parse error:', message, err);
-    return new Response(JSON.stringify({ error: message }), {
-      status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    return new Response(
+      JSON.stringify({ error: 'Не удалось распознать еду. Попробуй ещё раз.' }),
+      {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      },
+    );
   }
 });

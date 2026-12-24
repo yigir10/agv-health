@@ -26,13 +26,15 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
   const { user, profile, showToast, refreshProfile, dataVersion, syncNow } = useApp();
   const [today, setToday] = useState(() => todayISO());
   const [weightDate, setWeightDate] = useState(() => todayISO());
-  const [activeDraftName, setActiveDraftName] = useState<string | null>(() => loadActiveDraft()?.name ?? null);
+  const [activeDraftName, setActiveDraftName] = useState<string | null>(
+    () => loadActiveDraft(user?.id)?.name ?? null,
+  );
 
   useEffect(() => {
     const refreshLocal = () => {
       const next = todayISO();
       setToday((prev) => (prev === next ? prev : next));
-      setActiveDraftName(loadActiveDraft()?.name ?? null);
+      setActiveDraftName(loadActiveDraft(user?.id)?.name ?? null);
     };
     const id = window.setInterval(refreshLocal, 60_000);
     document.addEventListener('visibilitychange', refreshLocal);
@@ -40,7 +42,7 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', refreshLocal);
     };
-  }, []);
+  }, [user?.id]);
 
   const [todayWeight, setTodayWeight] = useState<number | null>(null);
   const [weightInput, setWeightInput] = useState('');
@@ -53,19 +55,19 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
 
   const loadData = useCallback(async () => {
     if (!user) return;
-    setActiveDraftName(loadActiveDraft()?.name ?? null);
+    setActiveDraftName(loadActiveDraft(user.id)?.name ?? null);
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
     const startOfDayIso = startOfDay.toISOString();
 
     const [foodRes, workoutRes, weightHistRes] = await Promise.all([
-      cachedFetch<Array<Pick<FoodLog, 'kcal' | 'protein' | 'fat' | 'carbs'>>>(
+      cachedFetch<Array<Pick<FoodLog, 'id' | 'kcal' | 'protein' | 'fat' | 'carbs'>>>(
         user.id,
         `today_food_${today}`,
         () =>
           supabase
             .from('food_logs')
-            .select('kcal, protein, fat, carbs')
+            .select('id, kcal, protein, fat, carbs')
             .eq('user_id', user.id)
             .eq('log_date', today),
       ),
@@ -90,7 +92,7 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
     const queuedFoods = getQueuedFoods(user.id, today);
     const queuedFoodIds = new Set(queuedFoods.map((f) => f.id));
     const rows = [
-      ...(foodRes.data ?? []).filter((r) => !queuedFoodIds.has((r as { id?: string }).id ?? '')),
+      ...(foodRes.data ?? []).filter((r) => !queuedFoodIds.has(r.id)),
       ...queuedFoods,
     ] as Array<Pick<FoodLog, 'kcal' | 'protein' | 'fat' | 'carbs'>>;
     const sums = rows.reduce(

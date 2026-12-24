@@ -2,7 +2,12 @@ import { Check, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { parseNum, safeUUID } from '../lib/numbers';
-import { clearActiveDraft, enqueueWorkout, saveActiveDraft } from '../lib/offlineQueue';
+import {
+  clearActiveDraft,
+  enqueueWorkout,
+  getQueuedWorkouts,
+  saveActiveDraft,
+} from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
 import type { ActiveWorkoutDraft, Exercise } from '../types/database';
 
@@ -60,7 +65,7 @@ export function ActiveWorkoutView({
       }
     };
     tick();
-    const id = window.setInterval(tick, 250);
+    const id = window.setInterval(tick, 1000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') tick();
     };
@@ -108,7 +113,11 @@ export function ActiveWorkoutView({
     void loadHints();
   }, [user, draft.exercises, hints]);
 
-  const updateSet = (exIdx: number, setIdx: number, patch: { weight?: string; reps?: string; completed?: boolean }) => {
+  const updateSet = (
+    exIdx: number,
+    setIdx: number,
+    patch: { weight?: string; reps?: string; completed?: boolean; completedAt?: string },
+  ) => {
     setDraft((prev) => ({
       ...prev,
       exercises: prev.exercises.map((ex, i) =>
@@ -125,7 +134,13 @@ export function ActiveWorkoutView({
   const toggleComplete = (exIdx: number, setIdx: number) => {
     const current = draft.exercises[exIdx].sets[setIdx];
     const nextDone = !current.completed;
-    updateSet(exIdx, setIdx, { completed: nextDone });
+    updateSet(
+      exIdx,
+      setIdx,
+      nextDone
+        ? { completed: true, completedAt: new Date().toISOString() }
+        : { completed: false, completedAt: undefined },
+    );
     if (nextDone) {
       setRestEndsAt(Date.now() + defaultRest * 1000);
       if (typeof navigator.vibrate === 'function') {
@@ -210,6 +225,7 @@ export function ActiveWorkoutView({
           weight: parseNum(s.weight),
           reps: Math.round(parseNum(s.reps)),
           completed: s.completed,
+          created_at: s.completedAt ?? new Date().toISOString(),
         }))
         .filter((s) => s.completed && s.reps > 0),
     );
@@ -218,7 +234,7 @@ export function ActiveWorkoutView({
       if (!window.confirm('Нет ни одного отмеченного подхода. Завершить без сохранения?')) {
         return;
       }
-      clearActiveDraft();
+      clearActiveDraft(user.id);
       onFinished();
       return;
     }
@@ -233,16 +249,20 @@ export function ActiveWorkoutView({
       finished_at: new Date().toISOString(),
       sets: completedSets,
     });
-    clearActiveDraft();
+    clearActiveDraft(user.id);
     await syncNow();
+    const stillQueued = getQueuedWorkouts(user.id).some((w) => w.id === draft.id);
     setFinishing(false);
-    showToast('Тренировка сохранена', 'ok');
+    showToast(
+      stillQueued ? 'Тренировка в очереди, отправим позже' : 'Тренировка сохранена',
+      stillQueued ? 'info' : 'ok',
+    );
     onFinished();
   };
 
   const cancelWorkout = () => {
     if (window.confirm('Отменить текущую тренировку? Данные не сохранятся.')) {
-      clearActiveDraft();
+      clearActiveDraft(user?.id);
       onClose();
     }
   };
@@ -263,7 +283,7 @@ export function ActiveWorkoutView({
         <button
           type="button"
           onClick={cancelWorkout}
-          className="w-10 h-10 rounded-xl bg-surface border border-border flex items-center justify-center text-muted"
+          className="w-11 h-11 rounded-xl bg-surface border border-border flex items-center justify-center text-muted"
           aria-label="Отменить"
         >
           <X className="w-5 h-5" />
@@ -273,7 +293,7 @@ export function ActiveWorkoutView({
           type="button"
           disabled={finishing}
           onClick={() => void finishWorkout()}
-          className="min-h-[40px] px-4 rounded-xl bg-accent text-accent-fg text-sm font-semibold"
+          className="min-h-[44px] px-4 rounded-xl bg-accent text-accent-fg text-sm font-semibold"
         >
           {finishing ? '...' : 'Готово'}
         </button>
@@ -289,7 +309,7 @@ export function ActiveWorkoutView({
                 <button
                   type="button"
                   onClick={() => removeExercise(exIdx)}
-                  className="w-9 h-9 rounded-lg text-muted flex items-center justify-center"
+                  className="w-11 h-11 rounded-lg text-muted flex items-center justify-center"
                   aria-label="Убрать упражнение"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -387,21 +407,21 @@ export function ActiveWorkoutView({
             <div className="flex gap-2">
               <button
                 type="button"
-                className="btn-secondary min-h-[40px] px-3 text-sm tabular-nums"
+                className="btn-secondary min-h-[44px] px-3 text-sm tabular-nums"
                 onClick={() => setRestEndsAt((prev) => (prev === null ? null : prev - 15000))}
               >
                 −15с
               </button>
               <button
                 type="button"
-                className="btn-secondary min-h-[40px] px-3 text-sm tabular-nums"
+                className="btn-secondary min-h-[44px] px-3 text-sm tabular-nums"
                 onClick={() => setRestEndsAt((prev) => (prev === null ? Date.now() + 15000 : prev + 15000))}
               >
                 +15с
               </button>
               <button
                 type="button"
-                className="btn-primary min-h-[40px] px-3 text-sm"
+                className="btn-primary min-h-[44px] px-3 text-sm"
                 onClick={() => {
                   setRestEndsAt(null);
                   setRestLeft(null);
@@ -422,7 +442,7 @@ export function ActiveWorkoutView({
               <h2 className="font-semibold">Выбрать упражнение</h2>
               <button
                 type="button"
-                className="w-9 h-9 rounded-lg bg-surface-2 flex items-center justify-center text-muted"
+                className="w-11 h-11 rounded-lg bg-surface-2 flex items-center justify-center text-muted"
                 onClick={() => setShowPicker(false)}
               >
                 <X className="w-4 h-4" />

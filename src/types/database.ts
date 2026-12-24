@@ -129,6 +129,7 @@ export interface ActiveSetDraft {
   weight: string;
   reps: string;
   completed: boolean;
+  completedAt?: string;
 }
 
 export interface ActiveExerciseDraft {
@@ -139,6 +140,7 @@ export interface ActiveExerciseDraft {
 
 export interface ActiveWorkoutDraft {
   id: string;
+  user_id: string;
   templateId: string | null;
   name: string;
   startedAt: string;

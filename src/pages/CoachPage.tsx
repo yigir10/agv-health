@@ -234,7 +234,7 @@ export function CoachPage() {
                       <button
                         type="button"
                         onClick={() => void removeFact(m.id)}
-                        className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center text-muted"
+                        className="shrink-0 w-11 h-11 rounded-lg flex items-center justify-center text-muted"
                         aria-label="Удалить факт"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -254,7 +254,7 @@ export function CoachPage() {
                 />
                 <button
                   type="button"
-                  className="btn-primary shrink-0 px-3 py-2"
+                  className="btn-primary shrink-0 px-3 min-h-[44px]"
                   disabled={savingFact || !newFact.trim()}
                   onClick={() => void submitFact()}
                 >
@@ -329,7 +329,7 @@ export function CoachPage() {
                   <button
                     key={s}
                     type="button"
-                    className="shrink-0 min-h-[36px] px-3 rounded-xl bg-surface-2 border border-border text-xs text-muted"
+                    className="shrink-0 min-h-[44px] px-3 rounded-xl bg-surface-2 border border-border text-xs text-muted"
                     onClick={() => void send(s)}
                   >
                     {s}

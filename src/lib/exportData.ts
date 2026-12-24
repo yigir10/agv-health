@@ -17,10 +17,21 @@ function triggerDownload(filename: string, content: string, mime: string): void 
 
 function csvCell(value: unknown): string {
   const str = String(value ?? '');
-  if (/[",\n;]/.test(str)) {
+  if (/[",\n\r;]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
+}
+
+function assertQueryOk(
+  result: { error: { message?: string } | null } | null | undefined,
+  label: string,
+): void {
+  if (result?.error) {
+    throw new Error(
+      `Не удалось выгрузить ${label}: ${result.error.message || 'ошибка базы данных'}`,
+    );
+  }
 }
 
 export async function exportAllDataJSON(userId: string): Promise<void> {
@@ -54,6 +65,19 @@ export async function exportAllDataJSON(userId: string): Promise<void> {
     loadAiSettingsStatus().catch(() => null),
   ]);
 
+  assertQueryOk(profile, 'профиль');
+  assertQueryOk(exercises, 'упражнения');
+  assertQueryOk(templates, 'шаблоны тренировок');
+  assertQueryOk(templateItems, 'упражнения шаблонов');
+  assertQueryOk(workouts, 'тренировки');
+  assertQueryOk(sets, 'подходы');
+  assertQueryOk(foods, 'продукты');
+  assertQueryOk(foodLogs, 'дневник еды');
+  assertQueryOk(weights, 'вес');
+  assertQueryOk(schedule, 'расписание');
+  assertQueryOk(memories, 'память коуча');
+  assertQueryOk(messages, 'сообщения коуча');
+
   const payload = {
     app: 'AGV HEALTH',
     exported_at: new Date().toISOString(),
@@ -84,6 +108,8 @@ export async function exportWeightAndFoodCSV(userId: string): Promise<void> {
     supabase.from('weight_logs').select('*').eq('user_id', userId).order('log_date'),
     supabase.from('food_logs').select('*').eq('user_id', userId).order('log_date'),
   ]);
+  assertQueryOk(weights, 'вес для CSV');
+  assertQueryOk(foodLogs, 'дневник еды для CSV');
 
   const weightRows = [
     ['date', 'weight_kg'].join(','),
@@ -152,6 +178,46 @@ function toObjectRows(value: unknown): Row[] {
   return value.filter((item): item is Row => isPlainObject(item));
 }
 
+const REQUIRED_IMPORT_FIELDS: Record<string, string[]> = {
+  exercises: ['id', 'name'],
+  workout_templates: ['id', 'name'],
+  workout_template_items: ['id', 'template_id', 'exercise_id'],
+  workouts: ['id', 'name', 'started_at', 'finished_at'],
+  workout_sets: ['id', 'workout_id', 'exercise_id', 'set_number', 'weight', 'reps'],
+  foods: ['id', 'name', 'kcal_per_100', 'protein_per_100', 'fat_per_100', 'carbs_per_100'],
+  food_logs: ['id', 'log_date', 'meal_type', 'name', 'grams', 'kcal', 'protein', 'fat', 'carbs'],
+  weight_logs: ['log_date', 'weight_kg'],
+  workout_schedule: ['weekday', 'template_id'],
+  coach_memories: ['id', 'content'],
+  coach_messages: ['id', 'role', 'content'],
+};
+
+function validateImportRows(data: Row): void {
+  if (data.profile !== undefined && data.profile !== null && !isPlainObject(data.profile)) {
+    throw new Error('Повреждён раздел «profile»: ожидается объект профиля.');
+  }
+  for (const [table, required] of Object.entries(REQUIRED_IMPORT_FIELDS)) {
+    const value = data[table];
+    if (value === undefined || value === null) continue;
+    if (!Array.isArray(value)) {
+      throw new Error(`Повреждён раздел «${table}»: ожидается список записей.`);
+    }
+    value.forEach((raw, idx) => {
+      if (!isPlainObject(raw)) {
+        throw new Error(`Повреждён раздел «${table}», запись ${idx + 1}: ожидается объект.`);
+      }
+      for (const field of required) {
+        const v = raw[field];
+        if (v === undefined || v === null || v === '') {
+          throw new Error(
+            `Повреждён раздел «${table}», запись ${idx + 1}: нет обязательного поля «${field}».`,
+          );
+        }
+      }
+    });
+  }
+}
+
 export async function importAllDataJSON(
   userId: string,
   rawText: string,
@@ -167,6 +233,15 @@ export async function importAllDataJSON(
     throw new Error('Это не бэкап AGV HEALTH.');
   }
 
+  // Проверяем структуру всех разделов до первой записи в базу:
+  // полноценной транзакции без SQL-функции нет, поэтому ловим ошибки файла заранее.
+  validateImportRows(data);
+
+  let imported = 0;
+  const tables: string[] = [];
+  const partialNote = (table: string) =>
+    `Импорт прервался на таблице «${table}». Предыдущие разделы уже записаны (записей: ${imported}) — исправь файл и повтори импорт.`;
+
   // Профиль: обновляем только разрешённые поля из файла
   const profile = data.profile;
   if (isPlainObject(profile)) {
@@ -177,9 +252,6 @@ export async function importAllDataJSON(
     const { error } = await supabase.from('profiles').update(patch).eq('user_id', userId);
     if (error) throw new Error('Не удалось импортировать профиль: ' + error.message);
   }
-
-  let imported = 0;
-  const tables: string[] = [];
 
   // Обычные таблицы с id (порядок важен из-за внешних ключей)
   const idTables = [
@@ -195,7 +267,7 @@ export async function importAllDataJSON(
     const rows = toObjectRows(data[table]).map((r) => ({ ...r, user_id: userId }));
     if (rows.length === 0) continue;
     const { error } = await supabase.from(table).upsert(rows);
-    if (error) throw new Error('Не удалось импортировать ' + table + ': ' + error.message);
+    if (error) throw new Error(`Не удалось импортировать ${table}: ${error.message}. ${partialNote(table)}`);
     imported += rows.length;
     tables.push(table);
   }
@@ -210,7 +282,9 @@ export async function importAllDataJSON(
     const { error } = await supabase
       .from('weight_logs')
       .upsert(weightRows, { onConflict: 'user_id,log_date' });
-    if (error) throw new Error('Не удалось импортировать weight_logs: ' + error.message);
+    if (error) {
+      throw new Error(`Не удалось импортировать weight_logs: ${error.message}. ${partialNote('weight_logs')}`);
+    }
     imported += weightRows.length;
     tables.push('weight_logs');
   }
@@ -224,7 +298,9 @@ export async function importAllDataJSON(
   }));
   if (scheduleRows.length > 0) {
     const { error } = await supabase.from('workout_schedule').upsert(scheduleRows);
-    if (error) throw new Error('Не удалось импортировать workout_schedule: ' + error.message);
+    if (error) {
+      throw new Error(`Не удалось импортировать workout_schedule: ${error.message}. ${partialNote('workout_schedule')}`);
+    }
     imported += scheduleRows.length;
     tables.push('workout_schedule');
   }
@@ -234,7 +310,7 @@ export async function importAllDataJSON(
     const rows = toObjectRows(data[table]).map((r) => ({ ...r, user_id: userId }));
     if (rows.length === 0) continue;
     const { error } = await supabase.from(table).upsert(rows);
-    if (error) throw new Error('Не удалось импортировать ' + table + ': ' + error.message);
+    if (error) throw new Error(`Не удалось импортировать ${table}: ${error.message}. ${partialNote(table)}`);
     imported += rows.length;
     tables.push(table);
   }
@@ -249,7 +325,7 @@ export async function importAllDataJSON(
       });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      throw new Error('Не удалось импортировать настройки ИИ: ' + message);
+      throw new Error(`Не удалось импортировать настройки ИИ: ${message}. ${partialNote('ai_settings')}`);
     }
   }
 

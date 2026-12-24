@@ -1,6 +1,13 @@
 import { useState, type FormEvent } from 'react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
+const NETWORK_ERROR = 'Не удалось связаться с сервером. Проверь интернет и попробуй ещё раз.';
+
+function isNetworkAuthError(err: { name?: string; message?: string } | null | undefined): boolean {
+  const text = `${err?.name ?? ''} ${err?.message ?? ''}`.toLowerCase();
+  return /fetch|network|offline|timeout|abort|econn|enotfound/.test(text);
+}
+
 export function AuthPage() {
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState('');
@@ -29,6 +36,8 @@ export function AuthPage() {
       } else {
         setMessage('Письмо для восстановления пароля отправлено. Открой ссылку из письма на этом устройстве.');
       }
+    } catch {
+      setError(NETWORK_ERROR);
     } finally {
       setSendingReset(false);
     }
@@ -47,7 +56,7 @@ export function AuthPage() {
           password,
         });
         if (err) {
-          setError(err.message);
+          setError(isNetworkAuthError(err) ? NETWORK_ERROR : err.message);
         } else {
           setMessage('Готово! Если включено подтверждение почты — перейди по ссылке в письме.');
         }
@@ -57,9 +66,11 @@ export function AuthPage() {
           password,
         });
         if (err) {
-          setError('Неверная почта или пароль.');
+          setError(isNetworkAuthError(err) ? NETWORK_ERROR : 'Неверная почта или пароль.');
         }
       }
+    } catch {
+      setError(NETWORK_ERROR);
     } finally {
       setBusy(false);
     }

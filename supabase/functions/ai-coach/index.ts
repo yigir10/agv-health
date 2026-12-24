@@ -1275,12 +1275,11 @@ Deno.serve(async (req) => {
     const isTimeout =
       err instanceof Error &&
       (err.name === 'TimeoutError' || err.name === 'AbortError');
+    const logMessage = err instanceof Error ? err.message : String(err);
+    console.error('ai-coach error:', logMessage, err);
     const message = isTimeout
       ? 'Коч думает слишком долго. Попробуй ещё раз или упрости вопрос.'
-      : err instanceof Error
-        ? err.message
-        : 'Внутренняя ошибка ИИ-коча';
-    console.error('ai-coach error:', message, err);
+      : 'Ошибка ИИ-коча. Попробуй ещё раз.';
     return new Response(JSON.stringify({ error: message }), {
       status: 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },

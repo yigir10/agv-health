@@ -13,6 +13,54 @@ import { BarcodeScanner } from './BarcodeScanner';
 
 type SheetMode = 'recent' | 'scan' | 'ai' | 'manual';
 
+interface AiEditItem {
+  name: string;
+  gramsText: string;
+  kcalText: string;
+  proteinText: string;
+  fatText: string;
+  carbsText: string;
+  base: { kcal: number; protein: number; fat: number; carbs: number };
+  confidence?: 'high' | 'medium' | 'low';
+  note?: string;
+}
+
+function toAiEditItems(items: AiFoodParsedItem[]): AiEditItem[] {
+  return items.map((it) => {
+    const grams = Math.max(1, Number(it.grams) || 0);
+    const factor = 100 / grams;
+    return {
+      name: it.name,
+      gramsText: String(it.grams),
+      kcalText: String(it.kcal),
+      proteinText: String(it.protein),
+      fatText: String(it.fat),
+      carbsText: String(it.carbs),
+      base: {
+        kcal: Number(it.kcal) * factor,
+        protein: Number(it.protein) * factor,
+        fat: Number(it.fat) * factor,
+        carbs: Number(it.carbs) * factor,
+      },
+      confidence: it.confidence,
+      note: it.note,
+    };
+  });
+}
+
+function editItemToParsed(item: AiEditItem): AiFoodParsedItem {
+  return {
+    name: item.name,
+    grams: Math.max(1, parseNum(item.gramsText)),
+    kcal: Math.max(0, parseNum(item.kcalText)),
+    protein: Math.max(0, parseNum(item.proteinText)),
+    fat: Math.max(0, parseNum(item.fatText)),
+    carbs: Math.max(0, parseNum(item.carbsText)),
+    confidence: item.confidence,
+    note: item.note,
+  };
+}
+
 interface FoodAddSheetProps {
   logDate: string;
   initialMeal: MealType;
@@ -39,7 +87,7 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
   // ИИ-ввод
   const [aiText, setAiText] = useState('');
   const [aiImageFile, setAiImageFile] = useState<File | null>(null);
-  const [aiItems, setAiItems] = useState<AiFoodParsedItem[] | null>(null);
+  const [aiItems, setAiItems] = useState<AiEditItem[] | null>(null);
   const [aiLabelBarcode, setAiLabelBarcode] = useState<string | null>(null);
 
   // Ручной ввод
@@ -50,6 +98,14 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
   const [manualF, setManualF] = useState('');
   const [manualC, setManualC] = useState('');
   const [saveToDb, setSaveToDb] = useState(true);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy, onClose]);
 
   useEffect(() => {
     if (!user) return;
@@ -101,6 +157,11 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
       created_at: new Date().toISOString(),
     };
     const result = await insertFoodLogs([entry]);
+    if (result === 'error') {
+      showToast('Не удалось добавить в дневник. Попробуй ещё раз.', 'error');
+      setBusy(false);
+      return;
+    }
     if (result === 'synced') {
       await supabase
         .from('foods')
@@ -200,7 +261,7 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
         text: `Штрихкод: ${missingBarcode}`,
       });
       setAiLabelBarcode(missingBarcode);
-      setAiItems(items);
+      setAiItems(toAiEditItems(items));
       setMode('ai');
       setMissingBarcode(null);
     } catch (err) {
@@ -231,7 +292,7 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
         imageBase64,
         mimeType,
       });
-      setAiItems(items);
+      setAiItems(toAiEditItems(items));
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Ошибка ИИ-распознавания', 'error');
     } finally {
@@ -239,33 +300,60 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
     }
   };
 
-  const updateAiItem = (idx: number, patch: Partial<AiFoodParsedItem>) => {
+  const updateAiItem = (
+    idx: number,
+    patch: Partial<
+      Pick<
+        AiEditItem,
+        'name' | 'gramsText' | 'kcalText' | 'proteinText' | 'fatText' | 'carbsText'
+      >
+    >,
+  ) => {
     setAiItems((prev) => {
       if (!prev) return prev;
       return prev.map((item, i) => {
         if (i !== idx) return item;
-        if (patch.grams !== undefined && item.grams > 0 && patch.kcal === undefined) {
-          const ratio = patch.grams / item.grams;
+        if (patch.gramsText !== undefined) {
+          const grams = Math.max(0, parseNum(patch.gramsText));
+          const next = { ...item, gramsText: patch.gramsText };
+          if (grams <= 0) {
+            return { ...next, kcalText: '', proteinText: '', fatText: '', carbsText: '' };
+          }
+          const factor = grams / 100;
           return {
-            ...item,
-            grams: patch.grams,
-            kcal: round1(item.kcal * ratio),
-            protein: round1(item.protein * ratio),
-            fat: round1(item.fat * ratio),
-            carbs: round1(item.carbs * ratio),
+            ...next,
+            kcalText: String(round1(item.base.kcal * factor)),
+            proteinText: String(round1(item.base.protein * factor)),
+            fatText: String(round1(item.base.fat * factor)),
+            carbsText: String(round1(item.base.carbs * factor)),
           };
         }
-        return { ...item, ...patch };
+
+        const next = { ...item, ...patch };
+        const grams = Math.max(0, parseNum(item.gramsText));
+        if (grams > 0) {
+          const per100 = (text: string) => (Math.max(0, parseNum(text)) * 100) / grams;
+          if (patch.kcalText !== undefined) next.base = { ...next.base, kcal: per100(patch.kcalText) };
+          if (patch.proteinText !== undefined) {
+            next.base = { ...next.base, protein: per100(patch.proteinText) };
+          }
+          if (patch.fatText !== undefined) next.base = { ...next.base, fat: per100(patch.fatText) };
+          if (patch.carbsText !== undefined) {
+            next.base = { ...next.base, carbs: per100(patch.carbsText) };
+          }
+        }
+        return next;
       });
     });
   };
 
   const saveAiItems = async (alsoSaveToCatalog: boolean) => {
     if (!user || !aiItems || aiItems.length === 0) return;
+    const parsedItems = aiItems.map(editItemToParsed);
     setBusy(true);
     try {
-      if (aiLabelBarcode && aiItems.length > 0) {
-        const first = aiItems[0];
+      if (aiLabelBarcode && parsedItems.length > 0) {
+        const first = parsedItems[0];
         const factor = first.grams > 0 ? 100 / first.grams : 1;
         const { data: savedFood, error: fErr } = await supabase
           .from('foods')
@@ -298,7 +386,7 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
         return;
       }
 
-      const logEntries: QueuedFood[] = aiItems.map((it) => ({
+      const logEntries: QueuedFood[] = parsedItems.map((it) => ({
         id: safeUUID(),
         user_id: user.id,
         log_date: logDate,
@@ -314,9 +402,14 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
       }));
 
       const result = await insertFoodLogs(logEntries);
+      if (result === 'error') {
+        showToast('Не удалось добавить в дневник. Попробуй ещё раз.', 'error');
+        return;
+      }
 
+      let catalogSaved = false;
       if (alsoSaveToCatalog && navigator.onLine) {
-        const totals = aiItems.reduce(
+        const totals = parsedItems.reduce(
           (acc, it) => ({
             grams: acc.grams + it.grams,
             kcal: acc.kcal + it.kcal,
@@ -328,8 +421,10 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
         );
         const factor = totals.grams > 0 ? 100 / totals.grams : 1;
         const combinedName =
-          aiItems.length === 1 ? aiItems[0].name : aiItems.map((x) => x.name).join(' + ').slice(0, 100);
-        await supabase.from('foods').insert({
+          parsedItems.length === 1
+            ? parsedItems[0].name
+            : parsedItems.map((x) => x.name).join(' + ').slice(0, 100);
+        const { error: catalogErr } = await supabase.from('foods').insert({
           user_id: user.id,
           name: combinedName,
           barcode: null,
@@ -341,12 +436,20 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
           is_favorite: true,
           last_used_at: new Date().toISOString(),
         });
+        catalogSaved = !catalogErr;
       }
 
+      const catalogNote =
+        alsoSaveToCatalog && !catalogSaved ? ' В избранное продукт не сохранён.' : '';
       if (result === 'synced') {
-        showToast('Добавлено в дневник', 'ok');
+        showToast(
+          alsoSaveToCatalog && !catalogSaved
+            ? 'Добавлено в дневник, но продукт не сохранён в избранное'
+            : 'Добавлено в дневник',
+          alsoSaveToCatalog && !catalogSaved ? 'info' : 'ok',
+        );
       } else {
-        showToast('Нет сети — записи в очереди, отправим позже', 'info');
+        showToast(`Нет сети — записи в очереди, отправим позже.${catalogNote}`.trim(), 'info');
         void syncNow();
       }
       onSaved();
@@ -371,25 +474,31 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
 
     setBusy(true);
     let foodId: string | null = null;
-    if (saveToDb && navigator.onLine) {
-      const factor = 100 / grams;
-      const { data } = await supabase
-        .from('foods')
-        .insert({
-          user_id: user.id,
-          name,
-          barcode: null,
-          kcal_per_100: round1(kcal * factor),
-          protein_per_100: round1(protein * factor),
-          fat_per_100: round1(fat * factor),
-          carbs_per_100: round1(carbs * factor),
-          source: 'user',
-          is_favorite: false,
-          last_used_at: new Date().toISOString(),
-        })
-        .select('id')
-        .single();
-      foodId = data?.id ?? null;
+    let productSaveFailed = false;
+    if (saveToDb) {
+      if (!navigator.onLine) {
+        productSaveFailed = true;
+      } else {
+        const factor = 100 / grams;
+        const { data, error } = await supabase
+          .from('foods')
+          .insert({
+            user_id: user.id,
+            name,
+            barcode: null,
+            kcal_per_100: round1(kcal * factor),
+            protein_per_100: round1(protein * factor),
+            fat_per_100: round1(fat * factor),
+            carbs_per_100: round1(carbs * factor),
+            source: 'user',
+            is_favorite: false,
+            last_used_at: new Date().toISOString(),
+          })
+          .select('id')
+          .single();
+        foodId = error ? null : (data?.id ?? null);
+        if (error || !foodId) productSaveFailed = true;
+      }
     }
 
     const result = await insertFoodLogs([
@@ -409,11 +518,23 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
       },
     ]);
 
+    if (result === 'error') {
+      setBusy(false);
+      showToast('Не удалось добавить в дневник. Попробуй ещё раз.', 'error');
+      return;
+    }
+
     setBusy(false);
     if (result === 'synced') {
-      showToast('Добавлено в дневник', 'ok');
+      showToast(
+        productSaveFailed
+          ? 'Добавлено в дневник, но продукт не сохранён в «Мои продукты»'
+          : 'Добавлено в дневник',
+        productSaveFailed ? 'info' : 'ok',
+      );
     } else {
-      showToast('Нет сети — запись в очереди, отправим позже', 'info');
+      const productNote = productSaveFailed ? ' Продукт не сохранён в «Мои продукты».' : '';
+      showToast(`Нет сети — запись в очереди, отправим позже.${productNote}`.trim(), 'info');
       void syncNow();
     }
     onSaved();
@@ -423,14 +544,19 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
   const selectedFactor = selectedGramsNum / 100;
 
   return (
-    <div className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center">
+    <div
+      className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+    >
       <div className="sheet-panel w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[92vh] flex flex-col pb-safe">
         <div className="flex items-center justify-between px-4 pt-4 pb-3 border-b border-border">
           <h2 className="text-lg font-semibold">Добавить еду</h2>
           <button
             type="button"
             onClick={onClose}
-            className="w-10 h-10 rounded-xl bg-surface-2 flex items-center justify-center text-muted"
+            className="w-11 h-11 rounded-xl bg-surface-2 flex items-center justify-center text-muted"
             aria-label="Закрыть"
           >
             <X className="w-5 h-5" />
@@ -445,7 +571,7 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                 key={m}
                 type="button"
                 onClick={() => setMeal(m)}
-                className={`py-2 rounded-lg text-xs font-medium transition-colors ${
+                className={`min-h-[44px] py-2 rounded-lg text-xs font-medium transition-colors ${
                   meal === m ? 'bg-accent text-accent-fg' : 'text-muted'
                 }`}
               >
@@ -580,7 +706,7 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                           <button
                             type="button"
                             onClick={() => void toggleFavorite(f)}
-                            className={`w-10 h-10 rounded-lg flex items-center justify-center ${
+                            className={`w-11 h-11 rounded-lg flex items-center justify-center ${
                               f.is_favorite ? 'text-accent' : 'text-muted'
                             }`}
                             aria-label="В избранное"
@@ -644,15 +770,16 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                         <div key={idx} className="bg-surface-2 border border-border rounded-xl p-3 space-y-2">
                           <div className="flex gap-2">
                             <input
-                              className="field min-h-[42px] text-sm"
+                              className="field min-h-[44px]"
                               value={it.name}
                               onChange={(e) => updateAiItem(idx, { name: e.target.value })}
                             />
                             {aiItems.length > 1 && (
                               <button
                                 type="button"
-                                className="w-10 h-10 shrink-0 rounded-xl border border-border text-muted flex items-center justify-center"
+                                className="w-11 h-11 shrink-0 rounded-xl border border-border text-muted flex items-center justify-center"
                                 onClick={() => setAiItems((prev) => prev?.filter((_, i) => i !== idx) ?? null)}
+                                aria-label="Убрать позицию"
                               >
                                 <X className="w-4 h-4" />
                               </button>
@@ -662,46 +789,46 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                             <label className="text-[10px] text-muted">
                               г
                               <input
-                                className="field min-h-[38px] px-1 text-center tabular-nums mt-0.5"
+                                className="field min-h-[44px] px-1 text-center tabular-nums mt-0.5"
                                 inputMode="decimal"
-                                value={String(it.grams)}
-                                onChange={(e) => updateAiItem(idx, { grams: parseNum(e.target.value) })}
+                                value={it.gramsText}
+                                onChange={(e) => updateAiItem(idx, { gramsText: e.target.value })}
                               />
                             </label>
                             <label className="text-[10px] text-muted">
                               ккал
                               <input
-                                className="field min-h-[38px] px-1 text-center tabular-nums mt-0.5"
+                                className="field min-h-[44px] px-1 text-center tabular-nums mt-0.5"
                                 inputMode="decimal"
-                                value={String(it.kcal)}
-                                onChange={(e) => updateAiItem(idx, { kcal: parseNum(e.target.value) })}
+                                value={it.kcalText}
+                                onChange={(e) => updateAiItem(idx, { kcalText: e.target.value })}
                               />
                             </label>
                             <label className="text-[10px] text-protein">
                               Б
                               <input
-                                className="field min-h-[38px] px-1 text-center tabular-nums mt-0.5"
+                                className="field min-h-[44px] px-1 text-center tabular-nums mt-0.5"
                                 inputMode="decimal"
-                                value={String(it.protein)}
-                                onChange={(e) => updateAiItem(idx, { protein: parseNum(e.target.value) })}
+                                value={it.proteinText}
+                                onChange={(e) => updateAiItem(idx, { proteinText: e.target.value })}
                               />
                             </label>
                             <label className="text-[10px] text-fat">
                               Ж
                               <input
-                                className="field min-h-[38px] px-1 text-center tabular-nums mt-0.5"
+                                className="field min-h-[44px] px-1 text-center tabular-nums mt-0.5"
                                 inputMode="decimal"
-                                value={String(it.fat)}
-                                onChange={(e) => updateAiItem(idx, { fat: parseNum(e.target.value) })}
+                                value={it.fatText}
+                                onChange={(e) => updateAiItem(idx, { fatText: e.target.value })}
                               />
                             </label>
                             <label className="text-[10px] text-carbs">
                               У
                               <input
-                                className="field min-h-[38px] px-1 text-center tabular-nums mt-0.5"
+                                className="field min-h-[44px] px-1 text-center tabular-nums mt-0.5"
                                 inputMode="decimal"
-                                value={String(it.carbs)}
-                                onChange={(e) => updateAiItem(idx, { carbs: parseNum(e.target.value) })}
+                                value={it.carbsText}
+                                onChange={(e) => updateAiItem(idx, { carbsText: e.target.value })}
                               />
                             </label>
                           </div>
@@ -836,7 +963,7 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                       />
                     </label>
                   </div>
-                  <label className="flex items-center gap-2.5 text-sm text-muted py-1">
+                  <label className="flex items-center gap-2.5 text-sm text-muted min-h-[44px]">
                     <input
                       type="checkbox"
                       checked={saveToDb}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BottomNav } from './components/BottomNav';
 import { Toast } from './components/Toast';
 import { useApp } from './context/AppContext';
@@ -12,11 +12,32 @@ import { SettingsPage } from './pages/SettingsPage';
 import { TodayPage } from './pages/TodayPage';
 import type { AppTab } from './types/database';
 
+const ACTIVE_TAB_KEY = 'agv-health:active-tab';
+const APP_TABS: AppTab[] = ['today', 'gym', 'food', 'progress', 'coach'];
+
+function loadSavedTab(): AppTab {
+  try {
+    const raw = localStorage.getItem(ACTIVE_TAB_KEY);
+    if (raw && (APP_TABS as string[]).includes(raw)) return raw as AppTab;
+  } catch {
+    // ignore storage errors
+  }
+  return 'today';
+}
+
 export default function App() {
   const { session, loading, recoveryMode } = useApp();
-  const [activeTab, setActiveTab] = useState<AppTab>('today');
+  const [activeTab, setActiveTab] = useState<AppTab>(loadSavedTab);
   const [showSettings, setShowSettings] = useState(false);
   const [foodQuickAdd, setFoodQuickAdd] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ACTIVE_TAB_KEY, activeTab);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeTab]);
 
   if (loading) {
     return (

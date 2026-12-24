@@ -112,6 +112,10 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const [aiChecking, setAiChecking] = useState(false);
   const [aiDeletingKey, setAiDeletingKey] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [exporting, setExporting] = useState<'json' | 'csv' | null>(null);
+  const [addingExercise, setAddingExercise] = useState(false);
+  const [deletingExerciseId, setDeletingExerciseId] = useState<string | null>(null);
+  const [deletingFoodId, setDeletingFoodId] = useState<string | null>(null);
 
   const loadRefs = useCallback(async () => {
     if (!user) return;
@@ -304,62 +308,103 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const pushPermission = notificationPermission();
 
   const addExercise = async () => {
-    if (!user || !newExName.trim()) return;
-    const { error } = await supabase.from('exercises').insert({
-      user_id: user.id,
-      name: newExName.trim(),
-      muscle_group: newExGroup,
-      is_default: false,
-    });
-    if (error) {
-      showToast('Не удалось добавить упражнение', 'error');
-      return;
+    if (!user || addingExercise || !newExName.trim()) return;
+    setAddingExercise(true);
+    try {
+      const { error } = await supabase.from('exercises').insert({
+        user_id: user.id,
+        name: newExName.trim(),
+        muscle_group: newExGroup,
+        is_default: false,
+      });
+      if (error) {
+        showToast('Не удалось добавить упражнение', 'error');
+        return;
+      }
+      setNewExName('');
+      void loadRefs();
+      showToast('Упражнение добавлено', 'ok');
+    } finally {
+      setAddingExercise(false);
     }
-    setNewExName('');
-    void loadRefs();
-    showToast('Упражнение добавлено', 'ok');
   };
 
   const deleteExercise = async (id: string) => {
-    if (!user) return;
-    const [setsRes, itemsRes] = await Promise.all([
-      supabase.from('workout_sets').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('exercise_id', id),
-      supabase.from('workout_template_items').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('exercise_id', id),
-    ]);
-    if (setsRes.error || itemsRes.error) {
-      showToast('Не удалось проверить использование упражнения', 'error');
-      return;
+    if (!user || deletingExerciseId) return;
+    setDeletingExerciseId(id);
+    try {
+      const [setsRes, itemsRes] = await Promise.all([
+        supabase.from('workout_sets').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('exercise_id', id),
+        supabase.from('workout_template_items').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('exercise_id', id),
+      ]);
+      if (setsRes.error || itemsRes.error) {
+        showToast('Не удалось проверить использование упражнения', 'error');
+        return;
+      }
+      const setsCount = setsRes.count ?? 0;
+      const itemsCount = itemsRes.count ?? 0;
+      let message = 'Удалить упражнение?';
+      if (setsCount > 0 && itemsCount > 0) {
+        message = `Упражнение есть в истории тренировок (подходов: ${setsCount}) и в шаблонах (${itemsCount} шт.). При удалении эти подходы и пункты шаблонов будут удалены безвозвратно. Удалить?`;
+      } else if (setsCount > 0) {
+        message = `Упражнение есть в истории тренировок (подходов: ${setsCount}). При удалении история этих подходов будет удалена безвозвратно. Удалить?`;
+      } else if (itemsCount > 0) {
+        message = `Упражнение используется в шаблонах тренировок (${itemsCount} шт.). При удалении оно исчезнет из шаблонов. Удалить?`;
+      }
+      if (!window.confirm(message)) return;
+      const { error } = await supabase.from('exercises').delete().eq('id', id).eq('user_id', user.id);
+      if (error) {
+        showToast('Не удалось удалить упражнение', 'error');
+        return;
+      }
+      setExercises((prev) => prev.filter((e) => e.id !== id));
+      showToast('Упражнение удалено', 'info');
+    } finally {
+      setDeletingExerciseId(null);
     }
-    const setsCount = setsRes.count ?? 0;
-    const itemsCount = itemsRes.count ?? 0;
-    let message = 'Удалить упражнение?';
-    if (setsCount > 0 && itemsCount > 0) {
-      message = `Упражнение есть в истории тренировок (подходов: ${setsCount}) и в шаблонах (${itemsCount} шт.). При удалении эти подходы и пункты шаблонов будут удалены безвозвратно. Удалить?`;
-    } else if (setsCount > 0) {
-      message = `Упражнение есть в истории тренировок (подходов: ${setsCount}). При удалении история этих подходов будет удалена безвозвратно. Удалить?`;
-    } else if (itemsCount > 0) {
-      message = `Упражнение используется в шаблонах тренировок (${itemsCount} шт.). При удалении оно исчезнет из шаблонов. Удалить?`;
-    }
-    if (!window.confirm(message)) return;
-    const { error } = await supabase.from('exercises').delete().eq('id', id).eq('user_id', user.id);
-    if (error) {
-      showToast('Не удалось удалить упражнение', 'error');
-      return;
-    }
-    setExercises((prev) => prev.filter((e) => e.id !== id));
-    showToast('Упражнение удалено', 'info');
   };
 
   const deleteFood = async (id: string) => {
-    if (!user) return;
+    if (!user || deletingFoodId) return;
     if (!window.confirm('Удалить продукт из своей базы?')) return;
-    const { error } = await supabase.from('foods').delete().eq('id', id).eq('user_id', user.id);
-    if (error) {
-      showToast('Не удалось удалить продукт', 'error');
-      return;
+    setDeletingFoodId(id);
+    try {
+      const { error } = await supabase.from('foods').delete().eq('id', id).eq('user_id', user.id);
+      if (error) {
+        showToast('Не удалось удалить продукт', 'error');
+        return;
+      }
+      setFoods((prev) => prev.filter((f) => f.id !== id));
+      showToast('Продукт удалён', 'info');
+    } finally {
+      setDeletingFoodId(null);
     }
-    setFoods((prev) => prev.filter((f) => f.id !== id));
-    showToast('Продукт удалён', 'info');
+  };
+
+  const downloadJSON = async () => {
+    if (!user || exporting) return;
+    setExporting('json');
+    try {
+      await exportAllDataJSON(user.id);
+      showToast('Файл со всеми данными скачан', 'ok');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Не удалось скачать данные', 'error');
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const downloadCSV = async () => {
+    if (!user || exporting) return;
+    setExporting('csv');
+    try {
+      await exportWeightAndFoodCSV(user.id);
+      showToast('Файлы веса и еды скачаны', 'ok');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Не удалось скачать данные', 'error');
+    } finally {
+      setExporting(null);
+    }
   };
 
   const importBackup = async (file: File) => {
@@ -816,7 +861,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
             onChange={(e) => setNewExName(e.target.value)}
           />
           <select
-            className="field w-28 px-2 text-sm"
+            className="field w-28 px-2"
             value={newExGroup}
             onChange={(e) => setNewExGroup(e.target.value)}
           >
@@ -829,6 +874,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           <button
             type="button"
             className="btn-primary shrink-0 px-3"
+            disabled={addingExercise}
             onClick={() => void addExercise()}
             aria-label="Добавить упражнение"
           >
@@ -844,8 +890,9 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
               </div>
               <button
                 type="button"
+                disabled={deletingExerciseId === ex.id}
                 onClick={() => void deleteExercise(ex.id)}
-                className="w-8 h-8 rounded-lg text-muted flex items-center justify-center"
+                className="w-11 h-11 rounded-lg text-muted flex items-center justify-center disabled:opacity-50"
               >
                 <Trash2 className="w-4 h-4" />
               </button>
@@ -866,8 +913,9 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
                 <div className="text-sm truncate">{f.name}</div>
                 <button
                   type="button"
+                  disabled={deletingFoodId === f.id}
                   onClick={() => void deleteFood(f.id)}
-                  className="w-8 h-8 rounded-lg text-muted flex items-center justify-center shrink-0"
+                  className="w-11 h-11 rounded-lg text-muted flex items-center justify-center shrink-0 disabled:opacity-50"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -883,16 +931,18 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         <button
           type="button"
           className="btn-secondary w-full"
-          onClick={() => user && void exportAllDataJSON(user.id)}
+          disabled={exporting !== null}
+          onClick={() => void downloadJSON()}
         >
-          <Download className="w-4 h-4" /> Скачать всё (JSON)
+          <Download className="w-4 h-4" /> {exporting === 'json' ? 'Готовлю файл...' : 'Скачать всё (JSON)'}
         </button>
         <button
           type="button"
           className="btn-secondary w-full"
-          onClick={() => user && void exportWeightAndFoodCSV(user.id)}
+          disabled={exporting !== null}
+          onClick={() => void downloadCSV()}
         >
-          <Download className="w-4 h-4" /> Скачать вес и еду (CSV)
+          <Download className="w-4 h-4" /> {exporting === 'csv' ? 'Готовлю файлы...' : 'Скачать вес и еду (CSV)'}
         </button>
         <label className={`btn-secondary w-full cursor-pointer ${importing ? 'opacity-60 pointer-events-none' : ''}`}>
           <Upload className="w-4 h-4" /> {importing ? 'Импортирую...' : 'Загрузить бэкап (JSON)'}

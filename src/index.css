@@ -60,7 +60,7 @@ body::before {
   right: 0;
   height: calc(env(safe-area-inset-top, 0px) + 1.5rem);
   background: var(--bg);
-  z-index: 9999;
+  z-index: 30;
   pointer-events: none;
 }
 
@@ -68,7 +68,7 @@ body::after {
   content: '';
   position: fixed;
   inset: 0;
-  z-index: 0;
+  z-index: -1;
   pointer-events: none;
   background:
     radial-gradient(120% 55% at 50% -12%, var(--accent-soft), transparent 62%),
@@ -96,7 +96,6 @@ body {
 
 #root {
   position: relative;
-  z-index: 1;
   background-color: transparent;
 }
 

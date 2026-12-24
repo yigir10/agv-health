@@ -58,8 +58,8 @@ async function getAccessToken(): Promise<string> {
   return token;
 }
 
-async function fetchVapidPublicKey(): Promise<string> {
-  const data = await callPushApi<{ publicKey?: string }>({ action: 'key' });
+async function fetchVapidPublicKey(token: string): Promise<string> {
+  const data = await callPushApi<{ publicKey?: string }>({ action: 'key' }, token);
   const key = (data.publicKey ?? '').trim();
   if (!key) {
     throw new Error('Сервер напоминаний не настроен: нет ключа push.');
@@ -90,7 +90,7 @@ export async function enablePush(): Promise<void> {
   }
 
   const token = await getAccessToken();
-  const publicKey = await fetchVapidPublicKey();
+  const publicKey = await fetchVapidPublicKey(token);
   const reg = await navigator.serviceWorker.ready;
 
   let subscription = await reg.pushManager.getSubscription();

@@ -38,6 +38,15 @@ function daysBetweenISO(a: string, b: string): number {
   );
 }
 
+function localDay(ts: string): string {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return ts.slice(0, 10);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 function formatForecastDate(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString('ru-RU', {
@@ -130,7 +139,7 @@ export function ProgressPage() {
         weight: s.weight,
         reps: s.reps,
         completed: s.completed,
-        created_at: w.finished_at,
+        created_at: s.created_at ?? w.finished_at,
       })),
     );
     if (sRes.data || queuedSetRows.length > 0) {
@@ -302,7 +311,7 @@ export function ProgressPage() {
     let best: { weight: number; reps: number } | null = null;
 
     for (const s of exSets) {
-      const day = s.created_at.slice(0, 10);
+      const day = localDay(s.created_at);
       const w = Number(s.weight);
       const r = Number(s.reps);
       if ((byDay.get(day) ?? -1) < w) {
@@ -427,10 +436,10 @@ export function ProgressPage() {
       avgProtein = Math.round(proteinSum / daysLogged);
     }
 
-    const workouts30 = workouts.filter((w) => w.finished_at.slice(0, 10) >= cutoff).length;
+    const workouts30 = workouts.filter((w) => localDay(w.finished_at) >= cutoff).length;
     const volume30 = Math.round(
       sets
-        .filter((s) => s.created_at.slice(0, 10) >= cutoff)
+        .filter((s) => localDay(s.created_at) >= cutoff)
         .reduce((sum, s) => sum + Number(s.weight) * Number(s.reps), 0),
     );
 
@@ -481,13 +490,12 @@ export function ProgressPage() {
   }, [nutritionDays, kcalGoal]);
 
   const trainingSummary = useMemo(() => {
-    const now = new Date();
-    const weekAgo = new Date(now.getTime() - 7 * 86_400_000).toISOString();
-    const workoutsLast7 = workouts.filter((w) => w.finished_at >= weekAgo).length;
+    const weekCutoff = addDaysISO(todayISO(), -6);
+    const workoutsLast7 = workouts.filter((w) => localDay(w.finished_at) >= weekCutoff).length;
     const volumeLast7 = sets
-      .filter((s) => s.created_at >= weekAgo)
+      .filter((s) => localDay(s.created_at) >= weekCutoff)
       .reduce((sum, s) => sum + Number(s.weight) * Number(s.reps), 0);
-    const daysSet = new Set(workouts.map((w) => w.finished_at.slice(0, 10)));
+    const daysSet = new Set(workouts.map((w) => localDay(w.finished_at)));
     let streak = 0;
     let cursor = todayISO();
     if (!daysSet.has(cursor)) cursor = addDaysISO(cursor, -1);
@@ -508,7 +516,7 @@ export function ProgressPage() {
         <button
           type="button"
           onClick={() => setMode('weight')}
-          className={`min-h-[42px] rounded-xl text-sm font-medium transition-colors ${
+          className={`min-h-[44px] rounded-xl text-sm font-medium transition-colors ${
             mode === 'weight' ? 'bg-accent text-accent-fg' : 'text-muted'
           }`}
         >
@@ -517,7 +525,7 @@ export function ProgressPage() {
         <button
           type="button"
           onClick={() => setMode('exercises')}
-          className={`min-h-[42px] rounded-xl text-sm font-medium transition-colors ${
+          className={`min-h-[44px] rounded-xl text-sm font-medium transition-colors ${
             mode === 'exercises' ? 'bg-accent text-accent-fg' : 'text-muted'
           }`}
         >
@@ -526,7 +534,7 @@ export function ProgressPage() {
         <button
           type="button"
           onClick={() => setMode('nutrition')}
-          className={`min-h-[42px] rounded-xl text-sm font-medium transition-colors ${
+          className={`min-h-[44px] rounded-xl text-sm font-medium transition-colors ${
             mode === 'nutrition' ? 'bg-accent text-accent-fg' : 'text-muted'
           }`}
         >
@@ -547,7 +555,7 @@ export function ProgressPage() {
                 key={r.id}
                 type="button"
                 onClick={() => setRangeDays(r.id)}
-                className={`min-h-[38px] rounded-xl text-xs font-medium border ${
+                className={`min-h-[44px] rounded-xl text-xs font-medium border ${
                   rangeDays === r.id
                     ? 'border-accent bg-accent-soft text-text'
                     : 'border-border bg-surface text-muted'
@@ -746,14 +754,14 @@ export function ProgressPage() {
                         <div className="flex gap-2">
                           <input
                             type="date"
-                            className="field flex-1 min-w-0 min-h-[40px] px-2"
+                            className="field flex-1 min-w-0 min-h-[44px] px-2"
                             value={editWeightDate}
                             max={todayISO()}
                             onChange={(e) => setEditWeightDate(e.target.value)}
                             aria-label="Дата записи веса"
                           />
                           <input
-                            className="field w-20 shrink-0 min-h-[40px] px-2 text-center"
+                            className="field w-20 shrink-0 min-h-[44px] px-2 text-center"
                             inputMode="decimal"
                             value={editWeightValue}
                             onChange={(e) => setEditWeightValue(e.target.value)}
@@ -763,7 +771,7 @@ export function ProgressPage() {
                         <div className="flex gap-2">
                           <button
                             type="button"
-                            className="btn-primary flex-1 min-h-[40px] text-sm"
+                            className="btn-primary flex-1 min-h-[44px] text-sm"
                             disabled={savingWeightEdit}
                             onClick={() => void saveWeightEdit(w)}
                           >
@@ -772,7 +780,7 @@ export function ProgressPage() {
                           </button>
                           <button
                             type="button"
-                            className="btn-secondary min-h-[40px] px-3 text-sm"
+                            className="btn-secondary min-h-[44px] px-3 text-sm"
                             onClick={() => setEditWeightId(null)}
                             aria-label="Отменить редактирование"
                           >
@@ -788,7 +796,7 @@ export function ProgressPage() {
                           <button
                             type="button"
                             onClick={() => startEditWeight(w)}
-                            className="w-8 h-8 rounded-lg text-muted flex items-center justify-center"
+                            className="w-11 h-11 rounded-lg text-muted flex items-center justify-center"
                             aria-label="Изменить запись веса"
                           >
                             <Pencil className="w-4 h-4" />
@@ -796,7 +804,7 @@ export function ProgressPage() {
                           <button
                             type="button"
                             onClick={() => void deleteWeight(w.id)}
-                            className="w-8 h-8 rounded-lg text-muted flex items-center justify-center"
+                            className="w-11 h-11 rounded-lg text-muted flex items-center justify-center"
                             aria-label="Удалить запись веса"
                           >
                             <Trash2 className="w-4 h-4" />

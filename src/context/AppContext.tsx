@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { flushOfflineQueue, getQueueCount } from '../lib/offlineQueue';
 import { readCache, saveCache } from '../lib/offlineCache';
+import { disablePush } from '../lib/push';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { applyTheme, loadSavedTheme } from '../lib/theme';
 import type { Profile } from '../types/database';
@@ -44,7 +45,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
-  const [pendingSync, setPendingSync] = useState(() => getQueueCount());
+  const [pendingSync, setPendingSync] = useState(0);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [recoveryMode, setRecoveryMode] = useState(false);
@@ -113,7 +114,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const syncNow = useCallback(async () => {
     const uid = session?.user?.id;
     if (!uid || !isSupabaseConfigured) {
-      setPendingSync(getQueueCount());
+      setPendingSync(uid ? getQueueCount(uid) : 0);
       return;
     }
     const { synced, remaining } = await flushOfflineQueue(uid);
@@ -233,9 +234,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
+    try {
+      await Promise.race([
+        disablePush(),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+      ]);
+    } catch {
+      // даже если отписка не удалась — выходим из аккаунта
+    }
     await supabase.auth.signOut();
     setSession(null);
     setProfile(null);
+    setPendingSync(0);
   }, []);
 
   return (

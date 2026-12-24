@@ -371,16 +371,11 @@ Deno.serve(async (req) => {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
-    if (action === 'key') {
-      const cfg = await getOrCreateConfig(admin);
-      return json({ publicKey: cfg.vapid_public_key ?? '' });
-    }
-
     if (action === 'send') {
       return await handleSend(req, admin);
     }
 
-    if (action === 'subscribe' || action === 'unsubscribe') {
+    if (action === 'subscribe' || action === 'unsubscribe' || action === 'key') {
       const authHeader = req.headers.get('Authorization');
       if (!authHeader || !authHeader.startsWith('Bearer ')) {
         return json({ error: 'Требуется авторизация.' }, 401);
@@ -395,6 +390,11 @@ Deno.serve(async (req) => {
         return json({ error: 'Сессия недействительна.' }, 401);
       }
       const userId = userData.user.id;
+
+      if (action === 'key') {
+        const cfg = await getOrCreateConfig(admin);
+        return json({ publicKey: cfg.vapid_public_key ?? '' });
+      }
 
       if (action === 'subscribe') {
         const sub = body.subscription;

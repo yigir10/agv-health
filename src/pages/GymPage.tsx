@@ -29,7 +29,13 @@ export function GymPage() {
   const [templates, setTemplates] = useState<TemplateWithItems[]>([]);
   const [history, setHistory] = useState<Workout[]>([]);
   const [schedule, setSchedule] = useState<WorkoutSchedule[]>([]);
-  const [activeDraft, setActiveDraft] = useState<ActiveWorkoutDraft | null>(() => loadActiveDraft());
+  const [activeDraft, setActiveDraft] = useState<ActiveWorkoutDraft | null>(() =>
+    loadActiveDraft(user?.id),
+  );
+
+  useEffect(() => {
+    setActiveDraft(loadActiveDraft(user?.id));
+  }, [user?.id]);
 
   // Конструктор шаблона
   const [showTemplateModal, setShowTemplateModal] = useState(false);
@@ -37,6 +43,7 @@ export function GymPage() {
   const [tplName, setTplName] = useState('');
   const [tplItems, setTplItems] = useState<Array<{ exerciseId: string; sets: number; reps: number }>>([]);
   const [savingTpl, setSavingTpl] = useState(false);
+  const [savingScheduleDay, setSavingScheduleDay] = useState<number | null>(null);
 
   const loadGymData = useCallback(async () => {
     if (!user) return;
@@ -112,8 +119,10 @@ export function GymPage() {
   const exerciseName = (id: string) => exercises.find((e) => e.id === id)?.name ?? 'Упражнение';
 
   const startTemplate = (tpl: TemplateWithItems) => {
+    if (!user) return;
     const draft: ActiveWorkoutDraft = {
       id: safeUUID(),
+      user_id: user.id,
       templateId: tpl.id,
       name: tpl.name,
       startedAt: new Date().toISOString(),
@@ -164,8 +173,10 @@ export function GymPage() {
   };
 
   const startEmpty = () => {
+    if (!user) return;
     setActiveDraft({
       id: safeUUID(),
+      user_id: user.id,
       templateId: null,
       name: 'Тренировка',
       startedAt: new Date().toISOString(),
@@ -190,76 +201,75 @@ export function GymPage() {
   };
 
   const saveTemplate = async () => {
-    if (!user) return;
+    if (!user || savingTpl) return;
     if (!tplName.trim() || tplItems.length === 0) {
       showToast('Укажи название и добавь хотя бы 1 упражнение', 'info');
       return;
     }
     setSavingTpl(true);
+    try {
+      let templateId = editingTemplateId;
+      if (editingTemplateId) {
+        const { error: updErr } = await supabase
+          .from('workout_templates')
+          .update({ name: tplName.trim() })
+          .eq('id', editingTemplateId)
+          .eq('user_id', user.id);
+        if (updErr) {
+          showToast('Не удалось сохранить шаблон', 'error');
+          return;
+        }
+        const { error: delErr } = await supabase
+          .from('workout_template_items')
+          .delete()
+          .eq('template_id', editingTemplateId)
+          .eq('user_id', user.id);
+        if (delErr) {
+          showToast('Не удалось обновить упражнения шаблона', 'error');
+          void loadGymData();
+          return;
+        }
+      } else {
+        const { data: tpl, error } = await supabase
+          .from('workout_templates')
+          .insert({
+            user_id: user.id,
+            name: tplName.trim(),
+            sort_order: templates.length,
+          })
+          .select('*')
+          .single();
 
-    let templateId = editingTemplateId;
-    if (editingTemplateId) {
-      const { error: updErr } = await supabase
-        .from('workout_templates')
-        .update({ name: tplName.trim() })
-        .eq('id', editingTemplateId)
-        .eq('user_id', user.id);
-      if (updErr) {
-        setSavingTpl(false);
-        showToast('Не удалось сохранить шаблон', 'error');
-        return;
+        if (error || !tpl) {
+          showToast('Не удалось создать шаблон', 'error');
+          return;
+        }
+        templateId = (tpl as WorkoutTemplate).id;
       }
-      const { error: delErr } = await supabase
-        .from('workout_template_items')
-        .delete()
-        .eq('template_id', editingTemplateId)
-        .eq('user_id', user.id);
-      if (delErr) {
-        setSavingTpl(false);
-        showToast('Не удалось обновить упражнения шаблона', 'error');
+
+      const { error: itemsErr } = await supabase.from('workout_template_items').insert(
+        tplItems.map((it, idx) => ({
+          user_id: user.id,
+          template_id: templateId,
+          exercise_id: it.exerciseId,
+          sort_order: idx,
+          target_sets: Math.max(1, Math.min(20, Math.round(it.sets))),
+          target_reps: Math.max(1, Math.min(100, Math.round(it.reps))),
+        })),
+      );
+
+      const wasEditing = Boolean(editingTemplateId);
+      if (itemsErr) {
+        showToast('Не удалось сохранить упражнения шаблона', 'error');
         void loadGymData();
         return;
       }
-    } else {
-      const { data: tpl, error } = await supabase
-        .from('workout_templates')
-        .insert({
-          user_id: user.id,
-          name: tplName.trim(),
-          sort_order: templates.length,
-        })
-        .select('*')
-        .single();
-
-      if (error || !tpl) {
-        setSavingTpl(false);
-        showToast('Не удалось создать шаблон', 'error');
-        return;
-      }
-      templateId = (tpl as WorkoutTemplate).id;
-    }
-
-    const { error: itemsErr } = await supabase.from('workout_template_items').insert(
-      tplItems.map((it, idx) => ({
-        user_id: user.id,
-        template_id: templateId,
-        exercise_id: it.exerciseId,
-        sort_order: idx,
-        target_sets: Math.max(1, Math.min(20, Math.round(it.sets))),
-        target_reps: Math.max(1, Math.min(100, Math.round(it.reps))),
-      })),
-    );
-
-    const wasEditing = Boolean(editingTemplateId);
-    setSavingTpl(false);
-    if (itemsErr) {
-      showToast('Не удалось сохранить упражнения шаблона', 'error');
+      closeTemplateModal();
+      showToast(wasEditing ? 'Шаблон сохранён' : 'Шаблон создан', 'ok');
       void loadGymData();
-      return;
+    } finally {
+      setSavingTpl(false);
     }
-    closeTemplateModal();
-    showToast(wasEditing ? 'Шаблон сохранён' : 'Шаблон создан', 'ok');
-    void loadGymData();
   };
 
   const todayWeekday = getWeekdayISO(todayISO());
@@ -268,35 +278,40 @@ export function GymPage() {
   const todayTemplate = templates.find((t) => t.id === todayTemplateId) ?? null;
 
   const saveScheduleDay = async (weekday: number, templateId: string) => {
-    if (!user) return;
-    if (!templateId) {
-      const { error } = await supabase
-        .from('workout_schedule')
-        .delete()
-        .eq('user_id', user.id)
-        .eq('weekday', weekday);
-      if (error) {
-        showToast('Не удалось убрать тренировку из расписания', 'error');
+    if (!user || savingScheduleDay !== null) return;
+    setSavingScheduleDay(weekday);
+    try {
+      if (!templateId) {
+        const { error } = await supabase
+          .from('workout_schedule')
+          .delete()
+          .eq('user_id', user.id)
+          .eq('weekday', weekday);
+        if (error) {
+          showToast('Не удалось убрать тренировку из расписания', 'error');
+          return;
+        }
+        setSchedule((prev) => prev.filter((s) => s.weekday !== weekday));
         return;
       }
-      setSchedule((prev) => prev.filter((s) => s.weekday !== weekday));
-      return;
-    }
-    const { error } = await supabase
-      .from('workout_schedule')
-      .upsert(
+      const { error } = await supabase
+        .from('workout_schedule')
+        .upsert(
+          { user_id: user.id, weekday, template_id: templateId, updated_at: new Date().toISOString() },
+          { onConflict: 'user_id,weekday' },
+        );
+      if (error) {
+        showToast('Не удалось сохранить расписание', 'error');
+        return;
+      }
+      setSchedule((prev) => [
+        ...prev.filter((s) => s.weekday !== weekday),
         { user_id: user.id, weekday, template_id: templateId, updated_at: new Date().toISOString() },
-        { onConflict: 'user_id,weekday' },
-      );
-    if (error) {
-      showToast('Не удалось сохранить расписание', 'error');
-      return;
+      ]);
+      showToast('Расписание сохранено', 'ok');
+    } finally {
+      setSavingScheduleDay(null);
     }
-    setSchedule((prev) => [
-      ...prev.filter((s) => s.weekday !== weekday),
-      { user_id: user.id, weekday, template_id: templateId, updated_at: new Date().toISOString() },
-    ]);
-    showToast('Расписание сохранено', 'ok');
   };
 
   const repeatWorkout = async (w: Workout) => {
@@ -327,6 +342,7 @@ export function GymPage() {
     }
     const draft: ActiveWorkoutDraft = {
       id: safeUUID(),
+      user_id: user.id,
       templateId: w.template_id,
       name: w.name,
       startedAt: new Date().toISOString(),
@@ -364,7 +380,7 @@ export function GymPage() {
         <h1 className="text-2xl font-bold">Зал</h1>
         <button
           type="button"
-          className="btn-secondary min-h-[42px] px-3 text-sm"
+          className="btn-secondary min-h-[44px] px-3 text-sm"
           onClick={openNewTemplate}
         >
           <Plus className="w-4 h-4" /> Шаблон
@@ -384,7 +400,7 @@ export function GymPage() {
           </div>
           <button
             type="button"
-            className="btn-primary min-h-[40px] px-3 text-sm shrink-0"
+            className="btn-primary min-h-[44px] px-3 text-sm shrink-0"
             onClick={() => startTemplate(todayTemplate)}
           >
             <Play className="w-4 h-4" fill="currentColor" />
@@ -423,7 +439,7 @@ export function GymPage() {
                   <button
                     type="button"
                     onClick={() => openEditTemplate(tpl)}
-                    className="w-9 h-9 rounded-lg text-muted flex items-center justify-center"
+                    className="w-11 h-11 rounded-lg text-muted flex items-center justify-center"
                     aria-label="Изменить шаблон"
                   >
                     <Pencil className="w-4 h-4" />
@@ -431,7 +447,7 @@ export function GymPage() {
                   <button
                     type="button"
                     onClick={() => void deleteTemplate(tpl.id)}
-                    className="w-9 h-9 rounded-lg text-muted flex items-center justify-center"
+                    className="w-11 h-11 rounded-lg text-muted flex items-center justify-center"
                     aria-label="Удалить шаблон"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -466,6 +482,7 @@ export function GymPage() {
               <select
                 className="field flex-1"
                 value={scheduleMap.get(wd) ?? ''}
+                disabled={savingScheduleDay !== null}
                 onChange={(e) => void saveScheduleDay(wd, e.target.value)}
               >
                 <option value="">— не задано —</option>
@@ -496,7 +513,7 @@ export function GymPage() {
                 </div>
                 <button
                   type="button"
-                  className="btn-secondary min-h-[40px] px-3 text-sm shrink-0"
+                  className="btn-secondary min-h-[44px] px-3 text-sm shrink-0"
                   onClick={() => void repeatWorkout(w)}
                 >
                   <Repeat className="w-4 h-4" />
@@ -517,7 +534,7 @@ export function GymPage() {
               </h2>
               <button
                 type="button"
-                className="w-9 h-9 rounded-lg bg-surface-2 flex items-center justify-center text-muted"
+                className="w-11 h-11 rounded-lg bg-surface-2 flex items-center justify-center text-muted"
                 onClick={closeTemplateModal}
               >
                 <X className="w-4 h-4" />
@@ -545,7 +562,7 @@ export function GymPage() {
                       <div className="flex items-center gap-1.5">
                         <span className="text-xs text-muted">подх.</span>
                         <input
-                          className="field min-h-[38px] w-14 px-1 text-center tabular-nums"
+                          className="field min-h-[44px] w-14 px-1 text-center tabular-nums"
                           inputMode="numeric"
                           value={String(it.sets)}
                           onChange={(e) => {
@@ -557,7 +574,7 @@ export function GymPage() {
                         />
                         <span className="text-xs text-muted">повт.</span>
                         <input
-                          className="field min-h-[38px] w-14 px-1 text-center tabular-nums"
+                          className="field min-h-[44px] w-14 px-1 text-center tabular-nums"
                           inputMode="numeric"
                           value={String(it.reps)}
                           onChange={(e) => {
@@ -569,7 +586,7 @@ export function GymPage() {
                         />
                         <button
                           type="button"
-                          className="w-9 h-9 rounded-lg text-muted flex items-center justify-center"
+                          className="w-11 h-11 rounded-lg text-muted flex items-center justify-center"
                           onClick={() => setTplItems((prev) => prev.filter((_, i) => i !== idx))}
                         >
                           <Trash2 className="w-4 h-4" />

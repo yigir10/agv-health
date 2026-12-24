@@ -15,6 +15,7 @@ export interface QueuedWorkoutSet {
   weight: number;
   reps: number;
   completed: boolean;
+  created_at?: string;
 }
 
 export interface QueuedWorkout {
@@ -52,16 +53,24 @@ function writeJson<T>(key: string, value: T): void {
   }
 }
 
-export function loadActiveDraft(): ActiveWorkoutDraft | null {
-  return readJson<ActiveWorkoutDraft | null>(DRAFT_KEY, null);
+export function loadActiveDraft(userId?: string): ActiveWorkoutDraft | null {
+  const draft = readJson<ActiveWorkoutDraft | null>(DRAFT_KEY, null);
+  if (!draft) return null;
+  // Старый черновик без user_id считаем своим (совместимость).
+  if (userId && draft.user_id && draft.user_id !== userId) return null;
+  return draft;
 }
 
 export function saveActiveDraft(draft: ActiveWorkoutDraft): void {
   writeJson(DRAFT_KEY, draft);
 }
 
-export function clearActiveDraft(): void {
+export function clearActiveDraft(userId?: string): void {
   try {
+    if (userId) {
+      const existing = readJson<ActiveWorkoutDraft | null>(DRAFT_KEY, null);
+      if (existing?.user_id && existing.user_id !== userId) return;
+    }
     localStorage.removeItem(DRAFT_KEY);
   } catch {
     // ignore
@@ -113,45 +122,58 @@ export function enqueueFood(entry: QueuedFood): void {
   writeJson(FOOD_QUEUE_KEY, [...filtered, entry]);
 }
 
-export function removeQueuedFood(id: string): void {
+export function removeQueuedFood(id: string, userId: string): void {
   const queue = readJson<QueuedFood[]>(FOOD_QUEUE_KEY, []);
   writeJson(
     FOOD_QUEUE_KEY,
-    queue.filter((f) => f.id !== id),
+    queue.filter((f) => !(f.id === id && f.user_id === userId)),
   );
 }
 
-export function updateQueuedFood(id: string, patch: Partial<QueuedFood>): void {
+export function updateQueuedFood(
+  id: string,
+  patch: Partial<QueuedFood>,
+  userId: string,
+): void {
   const queue = readJson<QueuedFood[]>(FOOD_QUEUE_KEY, []);
   writeJson(
     FOOD_QUEUE_KEY,
-    queue.map((f) => (f.id === id ? { ...f, ...patch } : f)),
+    queue.map((f) => (f.id === id && f.user_id === userId ? { ...f, ...patch } : f)),
   );
 }
 
 /**
- * Пытается записать еду в БД. Если сети нет или запрос не прошёл —
+ * Пытается записать еду в БД. При отсутствии сети или сетевой ошибке —
  * кладёт записи в офлайн-очередь (с тем же id, чтобы повтор не задвоил).
+ * Ошибку базы (с кодом) возвращает как 'error' и в очередь не кладёт.
  */
-export async function insertFoodLogs(entries: QueuedFood[]): Promise<'synced' | 'queued'> {
+export async function insertFoodLogs(
+  entries: QueuedFood[],
+): Promise<'synced' | 'queued' | 'error'> {
   if (entries.length === 0) return 'synced';
   if (navigator.onLine) {
     try {
       const { error } = await supabase.from('food_logs').insert(entries);
       if (!error) return 'synced';
-    } catch {
-      // уходим в очередь
+      if (error.code) {
+        console.error('insertFoodLogs: ошибка базы:', error);
+        return 'error';
+      }
+    } catch (err) {
+      console.error('insertFoodLogs: сетевая ошибка:', err);
     }
   }
   entries.forEach((entry) => enqueueFood(entry));
   return 'queued';
 }
 
-export function getQueueCount(): number {
+export function getQueueCount(userId?: string): number {
   const wq = readJson<QueuedWorkout[]>(WORKOUT_QUEUE_KEY, []);
   const weightq = readJson<QueuedWeight[]>(WEIGHT_QUEUE_KEY, []);
   const foodq = readJson<QueuedFood[]>(FOOD_QUEUE_KEY, []);
-  return wq.length + weightq.length + foodq.length;
+  const own = (list: Array<{ user_id: string }>) =>
+    userId ? list.filter((x) => x.user_id === userId).length : list.length;
+  return own(wq) + own(weightq) + own(foodq);
 }
 
 let activeFlush: Promise<{ synced: number; remaining: number }> | null = null;
@@ -168,7 +190,7 @@ async function doFlushOfflineQueue(
   userId: string,
 ): Promise<{ synced: number; remaining: number }> {
   if (!navigator.onLine) {
-    return { synced: 0, remaining: getQueueCount() };
+    return { synced: 0, remaining: getQueueCount(userId) };
   }
 
   let synced = 0;
@@ -248,9 +270,14 @@ async function doFlushOfflineQueue(
   }
   writeJson(FOOD_QUEUE_KEY, remainingFoods);
 
+  const remainingForUser = (list: Array<{ user_id: string }>) =>
+    list.filter((x) => x.user_id === userId).length;
+
   return {
     synced,
     remaining:
-      remainingWorkouts.length + remainingWeights.length + remainingFoods.length,
+      remainingForUser(remainingWorkouts) +
+      remainingForUser(remainingWeights) +
+      remainingForUser(remainingFoods),
   };
 }

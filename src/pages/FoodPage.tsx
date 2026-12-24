@@ -140,6 +140,11 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
       created_at: new Date().toISOString(),
     };
     const result = await insertFoodLogs([entry]);
+    if (result === 'error') {
+      showToast('Не удалось добавить еду. Попробуй ещё раз.', 'error');
+      setAddingQuick(null);
+      return;
+    }
     if (result === 'synced') {
       await supabase
         .from('foods')
@@ -184,7 +189,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
   const deleteEntry = async (id: string) => {
     if (!user) return;
     if (queuedIds.has(id)) {
-      removeQueuedFood(id);
+      removeQueuedFood(id, user.id);
       setLogs((prev) => prev.filter((x) => x.id !== id));
       setQueuedIds((prev) => {
         const next = new Set(prev);
@@ -223,7 +228,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
       carbs: round1(Number(entry.carbs) * ratio),
     };
     if (queuedIds.has(entry.id)) {
-      updateQueuedFood(entry.id, updated);
+      updateQueuedFood(entry.id, updated, user.id);
       setEditingId(null);
       setLogs((prev) => prev.map((x) => (x.id === entry.id ? { ...x, ...updated } : x)));
       showToast('Порция изменена', 'ok');
@@ -435,7 +440,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
               <button
                 key={m}
                 type="button"
-                className={`min-h-[38px] rounded-xl text-xs font-medium border ${
+                className={`min-h-[44px] rounded-xl text-xs font-medium border ${
                   quickMeal === m
                     ? 'border-accent bg-accent-soft text-text'
                     : 'border-border bg-surface-2 text-muted'
@@ -453,7 +458,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
                 type="button"
                 disabled={addingQuick === f.id}
                 onClick={() => void addQuickFood(f)}
-                className="min-h-[40px] px-3 rounded-xl bg-surface-2 border border-border text-xs flex items-center gap-1.5 active:opacity-80 disabled:opacity-50"
+                className="min-h-[44px] px-3 rounded-xl bg-surface-2 border border-border text-xs flex items-center gap-1.5 active:opacity-80 disabled:opacity-50"
               >
                 {f.is_favorite && (
                   <Star className="w-3.5 h-3.5 text-accent shrink-0" fill="currentColor" />
@@ -483,7 +488,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
                   <button
                     type="button"
                     onClick={() => void copyMealFromDate(meal, addDaysISO(date, -1))}
-                    className="h-9 px-2 rounded-lg text-xs text-muted bg-surface-2 border border-border flex items-center gap-1"
+                    className="min-h-[44px] px-2 rounded-lg text-xs text-muted bg-surface-2 border border-border flex items-center gap-1"
                     title="Повторить вчерашний"
                   >
                     <Copy className="w-3.5 h-3.5" /> Вчера
@@ -491,7 +496,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
                   <button
                     type="button"
                     onClick={() => setSheetMeal(meal)}
-                    className="w-9 h-9 rounded-lg bg-surface-2 border border-border flex items-center justify-center text-accent"
+                    className="w-11 h-11 rounded-lg bg-surface-2 border border-border flex items-center justify-center text-accent"
                     aria-label="Добавить в приём"
                   >
                     <Plus className="w-4 h-4" />
@@ -507,14 +512,14 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
                         <div className="flex items-center gap-2">
                           <span className="text-sm flex-1 truncate">{entry.name}</span>
                           <input
-                            className="field min-h-[38px] w-20 px-2 text-center tabular-nums"
+                            className="field min-h-[44px] w-20 px-2 text-center tabular-nums"
                             inputMode="decimal"
                             value={editGrams}
                             onChange={(e) => setEditGrams(e.target.value)}
                           />
                           <button
                             type="button"
-                            className="btn-primary min-h-[38px] px-3 text-xs"
+                            className="btn-primary min-h-[44px] px-3 text-xs"
                             onClick={() => void saveEditedGrams(entry)}
                           >
                             Ок
@@ -545,7 +550,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
                           <button
                             type="button"
                             onClick={() => void deleteEntry(entry.id)}
-                            className="w-9 h-9 rounded-lg text-muted flex items-center justify-center shrink-0"
+                            className="w-11 h-11 rounded-lg text-muted flex items-center justify-center shrink-0"
                             aria-label="Удалить запись"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -579,7 +584,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
               <h2 className="font-semibold">Скопировать еду из дня</h2>
               <button
                 type="button"
-                className="w-9 h-9 rounded-lg bg-surface-2 flex items-center justify-center text-muted"
+                className="w-11 h-11 rounded-lg bg-surface-2 flex items-center justify-center text-muted"
                 onClick={() => setCopyOpen(false)}
                 aria-label="Закрыть"
               >
@@ -612,7 +617,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
                       </div>
                       <button
                         type="button"
-                        className="btn-secondary min-h-[38px] px-3 text-xs shrink-0"
+                        className="btn-secondary min-h-[44px] px-3 text-xs shrink-0"
                         disabled={p.count === 0}
                         onClick={() => {
                           void copyMealFromDate(p.meal, copySourceDate).then((n) => {

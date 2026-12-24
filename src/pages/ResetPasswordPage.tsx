@@ -23,6 +23,8 @@ export function ResetPasswordPage() {
     try {
       const ok = await updatePassword(password);
       if (!ok) setError('Не удалось обновить пароль. Попробуй ещё раз.');
+    } catch {
+      setError('Не удалось связаться с сервером. Проверь интернет и попробуй ещё раз.');
     } finally {
       setBusy(false);
     }

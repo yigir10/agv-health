@@ -194,6 +194,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
 
   const deleteEntry = async (id: string) => {
     if (!user) return;
+    if (!window.confirm('Удалить запись?')) return;
     if (queuedIds.has(id)) {
       removeQueuedFood(id, user.id);
       setLogs((prev) => prev.filter((x) => x.id !== id));

@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { flushOfflineQueue, getQueueCount } from '../lib/offlineQueue';
 import { readCache, saveCache } from '../lib/offlineCache';
-import { disablePush } from '../lib/push';
+import { currentTimezone, disablePush } from '../lib/push';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { applyTheme, loadSavedTheme } from '../lib/theme';
 import type { Profile } from '../types/database';
@@ -77,6 +77,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
         applyTheme(cached.theme);
       }
     };
+    const applyProfile = async (p: Profile): Promise<void> => {
+      const tz = currentTimezone();
+      if (tz && p.timezone !== tz) {
+        const next = { ...p, timezone: tz };
+        setProfile(next);
+        applyTheme(next.theme);
+        saveCache(uid, 'profile', next);
+        const { error: tzErr } = await supabase
+          .from('profiles')
+          .update({ timezone: tz, updated_at: new Date().toISOString() })
+          .eq('user_id', uid);
+        if (tzErr) {
+          console.error('Не удалось сохранить часовой пояс:', tzErr.message);
+        }
+      } else {
+        setProfile(p);
+        applyTheme(p.theme);
+        saveCache(uid, 'profile', p);
+      }
+    };
     if (!navigator.onLine) {
       applyCachedProfile();
       return;
@@ -93,9 +113,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     if (data) {
       const p = data as Profile;
-      setProfile(p);
-      applyTheme(p.theme);
-      saveCache(uid, 'profile', p);
+      await applyProfile(p);
     } else {
       const { data: created } = await supabase
         .from('profiles')
@@ -104,9 +122,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         .single();
       if (created) {
         const p = created as Profile;
-        setProfile(p);
-        applyTheme(p.theme);
-        saveCache(uid, 'profile', p);
+        await applyProfile(p);
       }
     }
   }, [session?.user?.id]);

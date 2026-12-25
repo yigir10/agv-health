@@ -58,8 +58,13 @@ body::before {
   top: 0;
   left: 0;
   right: 0;
-  height: calc(env(safe-area-inset-top, 0px) + 1.5rem);
-  background: var(--bg);
+  height: calc(env(safe-area-inset-top, 0px) + 1.75rem);
+  background: linear-gradient(
+    to bottom,
+    var(--bg) 0,
+    var(--bg) calc(env(safe-area-inset-top, 0px) + 2px),
+    transparent 100%
+  );
   z-index: 30;
   pointer-events: none;
 }

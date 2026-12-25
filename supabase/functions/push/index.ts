@@ -440,6 +440,6 @@ Deno.serve(async (req) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Неизвестная ошибка';
     console.error('push function error:', message);
-    return json({ error: message }, 500);
+    return json({ error: 'Внутренняя ошибка сервера. Попробуй ещё раз позже.' }, 500);
   }
 });

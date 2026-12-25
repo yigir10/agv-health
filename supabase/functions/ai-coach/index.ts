@@ -651,6 +651,9 @@ Deno.serve(async (req) => {
     return new Response('ok', { headers: corsHeaders });
   }
 
+  let pendingUserMessageId: string | null = null;
+  let adminForCleanup: ReturnType<typeof createClient> | null = null;
+
   try {
     const authHeader = req.headers.get('Authorization');
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -696,6 +699,7 @@ Deno.serve(async (req) => {
     const adminClient = createClient(supabaseUrl, serviceKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+    adminForCleanup = adminClient;
 
     const { data: settingsRow, error: settingsErr } = await adminClient
       .from('ai_settings')
@@ -738,14 +742,19 @@ Deno.serve(async (req) => {
       );
     }
 
-    const { error: userMsgErr } = await adminClient.from('coach_messages').insert({
-      user_id: userData.user.id,
-      role: 'user',
-      content: message,
-    });
+    const { data: userMsgData, error: userMsgErr } = await adminClient
+      .from('coach_messages')
+      .insert({
+        user_id: userData.user.id,
+        role: 'user',
+        content: message,
+      })
+      .select('id')
+      .single();
     if (userMsgErr) {
       throw new Error(`Не удалось сохранить сообщение: ${userMsgErr.message}`);
     }
+    pendingUserMessageId = (userMsgData as { id: string }).id;
 
     const profileRes = await adminClient
       .from('profiles')
@@ -926,7 +935,10 @@ Deno.serve(async (req) => {
         const needle = raw.trim().toLowerCase();
         if (!needle) continue;
         try {
-          const escaped = needle.replace(/%/g, '\\%').replace(/_/g, '\\_');
+          const escaped = needle
+            .replace(/\\/g, '\\\\')
+            .replace(/%/g, '\\%')
+            .replace(/_/g, '\\_');
           const { error: delErr } = await adminClient
             .from('coach_memories')
             .delete()
@@ -1115,6 +1127,18 @@ Deno.serve(async (req) => {
         }
         const { error: wsErr } = await adminClient.from('workout_sets').insert(setRows);
         if (wsErr) {
+          try {
+            const { error: rbErr } = await adminClient
+              .from('workouts')
+              .delete()
+              .eq('id', workoutId)
+              .eq('user_id', userData.user.id);
+            if (rbErr) {
+              console.error('ai-coach: workout rollback failed:', rbErr.message);
+            }
+          } catch (e) {
+            console.error('ai-coach: workout rollback failed:', e);
+          }
           innerErrors.push(`Не удалось записать подходы тренировки «${workoutName}»: ${wsErr.message}`);
           return { done: null, errors: innerErrors };
         }
@@ -1307,6 +1331,19 @@ Deno.serve(async (req) => {
       },
     );
   } catch (err) {
+    if (pendingUserMessageId && adminForCleanup) {
+      try {
+        const { error: cleanupErr } = await adminForCleanup
+          .from('coach_messages')
+          .delete()
+          .eq('id', pendingUserMessageId);
+        if (cleanupErr) {
+          console.error('ai-coach: cleanup pending message failed:', cleanupErr.message);
+        }
+      } catch (e) {
+        console.error('ai-coach: cleanup pending message failed:', e);
+      }
+    }
     const isTimeout =
       err instanceof Error &&
       (err.name === 'TimeoutError' || err.name === 'AbortError');

@@ -34,6 +34,29 @@ function assertQueryOk(
   }
 }
 
+const PAGE_SIZE = 1000;
+
+async function fetchAllRows<T>(
+  table: string,
+  userId: string,
+  label: string,
+  orderColumns: string[] = ['id'],
+): Promise<T[]> {
+  const all: T[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    let query = supabase.from(table).select('*').eq('user_id', userId);
+    for (const column of orderColumns) {
+      query = query.order(column);
+    }
+    const result = await query.range(from, from + PAGE_SIZE - 1);
+    assertQueryOk(result, label);
+    const rows = (result.data ?? []) as T[];
+    all.push(...rows);
+    if (rows.length < PAGE_SIZE) break;
+  }
+  return all;
+}
+
 export async function exportAllDataJSON(userId: string): Promise<void> {
   const [
     profile,
@@ -51,48 +74,37 @@ export async function exportAllDataJSON(userId: string): Promise<void> {
     aiStatus,
   ] = await Promise.all([
     supabase.from('profiles').select('*').eq('user_id', userId).maybeSingle(),
-    supabase.from('exercises').select('*').eq('user_id', userId),
-    supabase.from('workout_templates').select('*').eq('user_id', userId),
-    supabase.from('workout_template_items').select('*').eq('user_id', userId),
-    supabase.from('workouts').select('*').eq('user_id', userId),
-    supabase.from('workout_sets').select('*').eq('user_id', userId),
-    supabase.from('foods').select('*').eq('user_id', userId),
-    supabase.from('food_logs').select('*').eq('user_id', userId),
-    supabase.from('weight_logs').select('*').eq('user_id', userId),
-    supabase.from('workout_schedule').select('*').eq('user_id', userId),
-    supabase.from('coach_memories').select('*').eq('user_id', userId),
-    supabase.from('coach_messages').select('*').eq('user_id', userId),
+    fetchAllRows<Record<string, unknown>>('exercises', userId, 'упражнения'),
+    fetchAllRows<Record<string, unknown>>('workout_templates', userId, 'шаблоны тренировок'),
+    fetchAllRows<Record<string, unknown>>('workout_template_items', userId, 'упражнения шаблонов'),
+    fetchAllRows<Record<string, unknown>>('workouts', userId, 'тренировки'),
+    fetchAllRows<Record<string, unknown>>('workout_sets', userId, 'подходы'),
+    fetchAllRows<Record<string, unknown>>('foods', userId, 'продукты'),
+    fetchAllRows<Record<string, unknown>>('food_logs', userId, 'дневник еды'),
+    fetchAllRows<Record<string, unknown>>('weight_logs', userId, 'вес'),
+    fetchAllRows<Record<string, unknown>>('workout_schedule', userId, 'расписание'),
+    fetchAllRows<Record<string, unknown>>('coach_memories', userId, 'память коуча'),
+    fetchAllRows<Record<string, unknown>>('coach_messages', userId, 'сообщения коуча'),
     loadAiSettingsStatus().catch(() => null),
   ]);
 
   assertQueryOk(profile, 'профиль');
-  assertQueryOk(exercises, 'упражнения');
-  assertQueryOk(templates, 'шаблоны тренировок');
-  assertQueryOk(templateItems, 'упражнения шаблонов');
-  assertQueryOk(workouts, 'тренировки');
-  assertQueryOk(sets, 'подходы');
-  assertQueryOk(foods, 'продукты');
-  assertQueryOk(foodLogs, 'дневник еды');
-  assertQueryOk(weights, 'вес');
-  assertQueryOk(schedule, 'расписание');
-  assertQueryOk(memories, 'память коуча');
-  assertQueryOk(messages, 'сообщения коуча');
 
   const payload = {
     app: 'AGV HEALTH',
     exported_at: new Date().toISOString(),
     profile: profile.data,
-    exercises: exercises.data ?? [],
-    workout_templates: templates.data ?? [],
-    workout_template_items: templateItems.data ?? [],
-    workouts: workouts.data ?? [],
-    workout_sets: sets.data ?? [],
-    foods: foods.data ?? [],
-    food_logs: foodLogs.data ?? [],
-    weight_logs: weights.data ?? [],
-    workout_schedule: schedule.data ?? [],
-    coach_memories: memories.data ?? [],
-    coach_messages: messages.data ?? [],
+    exercises,
+    workout_templates: templates,
+    workout_template_items: templateItems,
+    workouts,
+    workout_sets: sets,
+    foods,
+    food_logs: foodLogs,
+    weight_logs: weights,
+    workout_schedule: schedule,
+    coach_memories: memories,
+    coach_messages: messages,
     ai_settings: aiStatus,
   };
 
@@ -105,15 +117,13 @@ export async function exportAllDataJSON(userId: string): Promise<void> {
 
 export async function exportWeightAndFoodCSV(userId: string): Promise<void> {
   const [weights, foodLogs] = await Promise.all([
-    supabase.from('weight_logs').select('*').eq('user_id', userId).order('log_date'),
-    supabase.from('food_logs').select('*').eq('user_id', userId).order('log_date'),
+    fetchAllRows<Record<string, unknown>>('weight_logs', userId, 'вес для CSV', ['log_date', 'id']),
+    fetchAllRows<Record<string, unknown>>('food_logs', userId, 'дневник еды для CSV', ['log_date', 'id']),
   ]);
-  assertQueryOk(weights, 'вес для CSV');
-  assertQueryOk(foodLogs, 'дневник еды для CSV');
 
   const weightRows = [
     ['date', 'weight_kg'].join(','),
-    ...(weights.data ?? []).map((r) => [csvCell(r.log_date), csvCell(r.weight_kg)].join(',')),
+    ...weights.map((r) => [csvCell(r.log_date), csvCell(r.weight_kg)].join(',')),
   ];
   triggerDownload(
     `agv-health-weight-${todayISO()}.csv`,
@@ -123,7 +133,7 @@ export async function exportWeightAndFoodCSV(userId: string): Promise<void> {
 
   const foodRows = [
     ['date', 'meal_type', 'name', 'grams', 'kcal', 'protein', 'fat', 'carbs'].join(','),
-    ...(foodLogs.data ?? []).map((r) =>
+    ...foodLogs.map((r) =>
       [
         csvCell(r.log_date),
         csvCell(r.meal_type),

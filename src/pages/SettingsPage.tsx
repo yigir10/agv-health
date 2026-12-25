@@ -1,5 +1,5 @@
-import { ArrowLeft, Download, LogOut, Plus, Trash2, Upload } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { ArrowLeft, ChevronDown, Download, LogOut, Plus, Trash2, Upload } from 'lucide-react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useApp } from '../context/AppContext';
 import {
   checkAiKey,
@@ -40,6 +40,53 @@ const AI_DEFAULT_MODELS: Record<AiProvider, string> = {
   openai: 'gpt-6-luna',
   anthropic: 'claude-haiku-5-5',
 };
+
+type SectionId =
+  | 'profile'
+  | 'reminders'
+  | 'theme'
+  | 'goals'
+  | 'ai'
+  | 'exercises'
+  | 'foods'
+  | 'backup';
+
+interface SettingsSectionProps {
+  id: SectionId;
+  title: string;
+  open: boolean;
+  onToggle: (id: SectionId) => void;
+  children: ReactNode;
+}
+
+function SettingsSection({ id, title, open, onToggle, children }: SettingsSectionProps) {
+  return (
+    <section className="card !p-0 overflow-hidden">
+      <button
+        type="button"
+        onClick={() => onToggle(id)}
+        aria-expanded={open}
+        aria-controls={`settings-section-${id}`}
+        className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-2 text-left"
+      >
+        <span className="text-sm font-semibold">{title}</span>
+        <ChevronDown
+          className={`w-4 h-4 text-muted shrink-0 transition-transform duration-200 ${
+            open ? 'rotate-180' : ''
+          }`}
+        />
+      </button>
+      {open && (
+        <div
+          id={`settings-section-${id}`}
+          className="px-4 pb-4 pt-3 space-y-3 border-t border-border"
+        >
+          {children}
+        </div>
+      )}
+    </section>
+  );
+}
 
 export function SettingsPage({ onBack }: SettingsPageProps) {
   const { user, profile, updateProfile, signOut, showToast, refreshProfile, dataVersion } = useApp();
@@ -121,6 +168,9 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const [addingExercise, setAddingExercise] = useState(false);
   const [deletingExerciseId, setDeletingExerciseId] = useState<string | null>(null);
   const [deletingFoodId, setDeletingFoodId] = useState<string | null>(null);
+  const [openSection, setOpenSection] = useState<SectionId | null>(null);
+  const toggleSection = (id: SectionId) =>
+    setOpenSection((prev) => (prev === id ? null : id));
 
   const loadRefs = useCallback(async () => {
     if (!user) return;
@@ -440,7 +490,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   };
 
   return (
-    <div className="max-w-lg mx-auto px-4 pt-4 pb-10 pt-safe space-y-5 page-enter">
+    <div className="max-w-lg mx-auto px-4 pt-4 pb-10 pt-safe space-y-3 page-enter">
       <header className="flex items-center gap-3">
         <button
           type="button"
@@ -454,8 +504,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       </header>
 
       {/* Профиль */}
-      <section className="card space-y-3">
-        <h2 className="text-sm font-semibold">Профиль</h2>
+      <SettingsSection id="profile" title="Профиль" open={openSection === 'profile'} onToggle={toggleSection}>
         <label className="text-xs text-muted">
           Email (из аккаунта)
           <div className="field opacity-70 flex items-center mt-1">{user?.email ?? '—'}</div>
@@ -567,11 +616,10 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         >
           {savingProfile ? 'Сохранение…' : 'Сохранить профиль'}
         </button>
-      </section>
+      </SettingsSection>
 
       {/* Напоминания */}
-      <section className="card space-y-3">
-        <h2 className="text-sm font-semibold">Напоминания</h2>
+      <SettingsSection id="reminders" title="Напоминания" open={openSection === 'reminders'} onToggle={toggleSection}>
         <p className="text-xs text-muted">
           Приходят на это устройство в установленное приложение. На iPhone нужна iOS 16.4+ и
           приложение, добавленное на экран «Домой».
@@ -630,11 +678,10 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         >
           {savingReminders ? 'Сохранение…' : 'Сохранить время напоминаний'}
         </button>
-      </section>
+      </SettingsSection>
 
       {/* Темы */}
-      <section className="card space-y-3">
-        <h2 className="text-sm font-semibold">Акцентная тема</h2>
+      <SettingsSection id="theme" title="Акцентная тема" open={openSection === 'theme'} onToggle={toggleSection}>
         <div className="grid grid-cols-5 gap-2">
           {THEME_OPTIONS.map((t) => {
             const active = (profile?.theme ?? 'mono') === t.id;
@@ -658,11 +705,10 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
             );
           })}
         </div>
-      </section>
+      </SettingsSection>
 
       {/* Цели */}
-      <section className="card space-y-3">
-        <h2 className="text-sm font-semibold">Цели на день и таймер</h2>
+      <SettingsSection id="goals" title="Цели на день и таймер" open={openSection === 'goals'} onToggle={toggleSection}>
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs text-muted">
             Калории (ккал)
@@ -743,12 +789,11 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         >
           {saving ? 'Сохраняю...' : 'Сохранить цели'}
         </button>
-      </section>
+      </SettingsSection>
 
       {/* ИИ-распознавание еды */}
-      <section className="card space-y-3">
+      <SettingsSection id="ai" title="ИИ-распознавание еды" open={openSection === 'ai'} onToggle={toggleSection}>
         <div className="space-y-1">
-          <h2 className="text-sm font-semibold">ИИ-распознавание еды</h2>
           <p className="text-[11px] text-muted">
             {aiLoading
               ? 'Проверяю сохранённые настройки...'
@@ -853,11 +898,10 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         >
           {aiSaving ? 'Сохраняю...' : 'Сохранить настройки ИИ'}
         </button>
-      </section>
+      </SettingsSection>
 
       {/* Справочник упражнений */}
-      <section className="card space-y-3">
-        <h2 className="text-sm font-semibold">Справочник упражнений ({exercises.length})</h2>
+      <SettingsSection id="exercises" title={`Справочник упражнений (${exercises.length})`} open={openSection === 'exercises'} onToggle={toggleSection}>
         <div className="flex gap-2">
           <input
             className="field"
@@ -904,11 +948,10 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
             </div>
           ))}
         </div>
-      </section>
+      </SettingsSection>
 
       {/* Свои продукты */}
-      <section className="card space-y-3">
-        <h2 className="text-sm font-semibold">Мои продукты ({foods.length})</h2>
+      <SettingsSection id="foods" title={`Мои продукты (${foods.length})`} open={openSection === 'foods'} onToggle={toggleSection}>
         {foods.length === 0 ? (
           <p className="text-xs text-muted">Пока нет сохранённых продуктов.</p>
         ) : (
@@ -928,11 +971,10 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
             ))}
           </div>
         )}
-      </section>
+      </SettingsSection>
 
       {/* Экспорт */}
-      <section className="card space-y-2.5">
-        <h2 className="text-sm font-semibold">Резервная копия</h2>
+      <SettingsSection id="backup" title="Резервная копия" open={openSection === 'backup'} onToggle={toggleSection}>
         <button
           type="button"
           className="btn-secondary w-full"
@@ -963,7 +1005,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
             }}
           />
         </label>
-      </section>
+      </SettingsSection>
 
       {/* Выход */}
       <button

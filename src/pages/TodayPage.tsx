@@ -1,8 +1,8 @@
-import { Check, Dumbbell, Play, Plus, Scale, Settings } from 'lucide-react';
+import { CalendarDays, Check, Dumbbell, Play, Plus, Scale, Settings } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
-import { addDaysISO, computeWeightTrend, formatRuDate, getWeekdayISO, todayISO, WEEKDAY_LABELS } from '../lib/dates';
+import { addDaysISO, computeWeightTrend, formatRuDate, getWeekdayISO, todayISO, WEEKDAY_LABELS, WEEKDAY_SHORT } from '../lib/dates';
 import { fmtNum, parseNum, round1 } from '../lib/numbers';
 import { cachedFetch, readCache, saveCache } from '../lib/offlineCache';
 import {
@@ -12,6 +12,7 @@ import {
   getQueuedWeights,
   getQueuedWorkouts,
   loadActiveDraft,
+  removeQueuedWeight,
 } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
 import type { AppTab, FoodLog, WeightLog } from '../types/database';
@@ -52,15 +53,22 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
   const [workoutDoneToday, setWorkoutDoneToday] = useState(false);
   const [plannedName, setPlannedName] = useState<string | null>(null);
   const [weekDelta, setWeekDelta] = useState<number | null>(null);
+  const [weekDoneDays, setWeekDoneDays] = useState<Set<number>>(() => new Set());
+  const [weekPlanDays, setWeekPlanDays] = useState<Set<number>>(() => new Set());
+  const [showWeightDate, setShowWeightDate] = useState(false);
 
+  const weekStart = addDaysISO(today, -(getWeekdayISO(today) - 1));
   const loadData = useCallback(async () => {
     if (!user) return;
     setActiveDraftName(loadActiveDraft(user.id)?.name ?? null);
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
     const startOfDayIso = startOfDay.toISOString();
+    const weekEnd = addDaysISO(weekStart, 7);
+    const weekStartIso = new Date(`${weekStart}T00:00:00`).toISOString();
+    const weekEndIso = new Date(`${weekEnd}T00:00:00`).toISOString();
 
-    const [foodRes, workoutRes, weightHistRes] = await Promise.all([
+    const [foodRes, workoutRes, weightHistRes, weekWorkoutsRes, scheduleRes] = await Promise.all([
       cachedFetch<Array<Pick<FoodLog, 'id' | 'kcal' | 'protein' | 'fat' | 'carbs'>>>(
         user.id,
         `today_food_${today}`,
@@ -86,6 +94,24 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
           .eq('user_id', user.id)
           .order('log_date', { ascending: false })
           .limit(30),
+      ),
+      cachedFetch<Array<{ finished_at: string }>>(user.id, `week_workouts_${weekStart}`, () =>
+        supabase
+          .from('workouts')
+          .select('finished_at')
+          .eq('user_id', user.id)
+          .gte('finished_at', weekStartIso)
+          .lt('finished_at', weekEndIso)
+          .limit(100),
+      ),
+      cachedFetch<Array<{ weekday: number; template_id: string | null }>>(
+        user.id,
+        'week_schedule',
+        () =>
+          supabase
+            .from('workout_schedule')
+            .select('weekday, template_id')
+            .eq('user_id', user.id),
       ),
     ]);
 
@@ -133,6 +159,32 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
       setWeekDelta(null);
     }
 
+    const localDate = (ts: string): string => {
+      const d = new Date(ts);
+      if (Number.isNaN(d.getTime())) return ts.slice(0, 10);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    };
+    const doneDays = new Set<number>();
+    const finishedList = [
+      ...(weekWorkoutsRes.data ?? []).map((w) => w.finished_at),
+      ...getQueuedWorkouts(user.id).map((w) => w.finished_at),
+    ];
+    for (const ts of finishedList) {
+      const day = localDate(ts);
+      if (day >= weekStart && day < weekEnd) doneDays.add(getWeekdayISO(day));
+    }
+    setWeekDoneDays(doneDays);
+    setWeekPlanDays(
+      new Set(
+        (scheduleRes.data ?? [])
+          .filter((s) => Boolean(s.template_id))
+          .map((s) => Number(s.weekday)),
+      ),
+    );
+
     const planRes = await cachedFetch<{ template_id: string } | null>(
       user.id,
       `today_plan_${today}`,
@@ -160,7 +212,7 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
     } else {
       setPlannedName(null);
     }
-  }, [user, today]);
+  }, [user, today, weekStart]);
 
   useEffect(() => {
     void loadData();
@@ -234,6 +286,7 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
     };
 
     if (!navigator.onLine) {
+      removeQueuedWeight(user.id, weightDate);
       enqueueWeight({ user_id: user.id, log_date: weightDate, weight_kg: val });
       cacheSavedWeight();
       setSavingWeight(false);
@@ -251,6 +304,7 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
 
     setSavingWeight(false);
     if (error) {
+      removeQueuedWeight(user.id, weightDate);
       enqueueWeight({ user_id: user.id, log_date: weightDate, weight_kg: val });
       cacheSavedWeight();
       showToast('Сохранено локально, отправим позже', 'info');
@@ -268,6 +322,14 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
   const cGoal = profile?.carbs_goal ?? 240;
   const kcalLeft = Math.round(kcalGoal - foodTotals.kcal);
   const kcalPct = Math.min(100, Math.round((foodTotals.kcal / Math.max(1, kcalGoal)) * 100));
+
+  const trendTone = (delta: number): string => {
+    if (Math.abs(delta) <= 0.05) return 'text-muted';
+    const goal = profile?.goal ?? null;
+    if (goal === 'lose') return delta < 0 ? 'text-ok' : 'text-danger';
+    if (goal === 'gain') return delta > 0 ? 'text-ok' : 'text-danger';
+    return 'text-accent';
+  };
 
   return (
     <div className="max-w-lg mx-auto px-4 pt-4 pb-nav-safe pt-safe space-y-4 page-enter">
@@ -287,24 +349,40 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
 
       {/* Питание */}
       <div className="card space-y-4">
-        <div className="flex items-end justify-between">
+        <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-xs text-muted mb-1">Питание</p>
             <div className="text-3xl font-bold tabular-nums">
               {Math.round(foodTotals.kcal)}
               <span className="text-base font-normal text-muted"> / {kcalGoal} ккал</span>
             </div>
-          </div>
-          <div className="text-right tabular-nums">
-            <div className="text-xs text-muted">{kcalLeft >= 0 ? 'Осталось' : 'Превышение'}</div>
-            <div className={`text-sm font-semibold ${kcalLeft < 0 ? 'text-danger' : 'text-accent'}`}>
-              {Math.abs(kcalLeft)} ккал
+            <div className="text-xs text-muted mt-1">
+              {kcalLeft >= 0 ? 'Осталось' : 'Превышение'}:{' '}
+              <span className={`font-semibold ${kcalLeft < 0 ? 'text-danger' : 'text-accent'}`}>
+                {Math.abs(kcalLeft)} ккал
+              </span>
             </div>
           </div>
-        </div>
-
-        <div className="h-2 rounded-full bg-surface-2 overflow-hidden">
-          <div className="bar-fill h-full bg-accent" style={{ width: `${kcalPct}%` }} />
+          <div className="relative w-16 h-16 shrink-0">
+            <svg viewBox="0 0 36 36" className="w-16 h-16 -rotate-90" aria-hidden="true">
+              <circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--surface-2)" strokeWidth="4" />
+              <circle
+                cx="18"
+                cy="18"
+                r="15.5"
+                fill="none"
+                stroke={kcalLeft < 0 ? 'var(--danger)' : 'var(--accent)'}
+                strokeWidth="4"
+                strokeLinecap="round"
+                pathLength={100}
+                strokeDasharray={`${kcalPct} ${100 - kcalPct}`}
+                style={{ transition: 'stroke-dasharray 0.55s cubic-bezier(0.22, 1, 0.36, 1)' }}
+              />
+            </svg>
+            <span className="absolute inset-0 flex items-center justify-center text-xs font-semibold tabular-nums">
+              {kcalPct}%
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-3 gap-3 tabular-nums">
@@ -314,6 +392,7 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
             { label: 'Углеводы', val: foodTotals.carbs, goal: cGoal, color: 'bg-carbs' },
           ].map((m) => {
             const pct = Math.min(100, Math.round((m.val / Math.max(1, m.goal)) * 100));
+            const left = Math.round(m.goal - m.val);
             return (
               <div key={m.label} className="space-y-1.5">
                 <div className="flex justify-between text-[11px]">
@@ -325,24 +404,12 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
                 <div className="h-1.5 rounded-full bg-surface-2 overflow-hidden">
                   <div className={`bar-fill h-full ${m.color}`} style={{ width: `${pct}%` }} />
                 </div>
+                <div className={`text-[10px] leading-tight ${left < 0 ? 'text-danger' : 'text-muted'}`}>
+                  {left >= 0 ? `ещё ${left} г` : `перебор ${Math.abs(left)} г`}
+                </div>
               </div>
             );
           })}
-        </div>
-
-        <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
-          {[
-            { label: 'Белки', left: Math.round(pGoal - foodTotals.protein) },
-            { label: 'Жиры', left: Math.round(fGoal - foodTotals.fat) },
-            { label: 'Углеводы', left: Math.round(cGoal - foodTotals.carbs) },
-          ].map((m) => (
-            <span key={m.label} className={m.left < 0 ? 'text-danger' : 'text-muted'}>
-              {m.label}:{' '}
-              <span className="font-medium">
-                {m.left >= 0 ? `добрать ${m.left} г` : `перебор ${Math.abs(m.left)} г`}
-              </span>
-            </span>
-          ))}
         </div>
 
         <div className="grid grid-cols-2 gap-2">
@@ -375,33 +442,34 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
             <span className="text-lg font-bold tabular-nums">{fmtNum(todayWeight)} кг</span>
           )}
         </div>
-        <div className="flex items-center gap-2">
-          <input
-            type="date"
-            className="field flex-1 min-w-0"
-            value={weightDate}
-            max={today}
-            onChange={(e) => setWeightDate(e.target.value || today)}
-            aria-label="Дата веса"
-          />
-          {weightDate !== today && (
-            <button
-              type="button"
-              className="shrink-0 min-h-[44px] px-3 text-xs font-medium text-accent"
-              onClick={() => setWeightDate(today)}
-            >
-              Сегодня
-            </button>
-          )}
-        </div>
+        {(showWeightDate || weightDate !== today) && (
+          <div className="flex items-center gap-2">
+            <input
+              type="date"
+              className="field flex-1 min-w-0"
+              value={weightDate}
+              max={today}
+              onChange={(e) => setWeightDate(e.target.value || today)}
+              aria-label="Дата веса"
+            />
+            {weightDate !== today && (
+              <button
+                type="button"
+                className="shrink-0 min-h-[44px] px-3 text-xs font-medium text-accent"
+                onClick={() => {
+                  setWeightDate(today);
+                  setShowWeightDate(false);
+                }}
+              >
+                Сегодня
+              </button>
+            )}
+          </div>
+        )}
         {weekDelta !== null && (
           <p className="text-xs text-muted">
             Тренд за неделю:{' '}
-            <span
-              className={`font-medium tabular-nums ${
-                weekDelta < -0.05 ? 'text-ok' : weekDelta > 0.05 ? 'text-danger' : 'text-muted'
-              }`}
-            >
+            <span className={`font-medium tabular-nums ${trendTone(weekDelta)}`}>
               {weekDelta < -0.05 ? '↓' : weekDelta > 0.05 ? '↑' : '→'} {fmtNum(Math.abs(weekDelta))} кг
             </span>
           </p>
@@ -413,6 +481,7 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
             placeholder="Например, 78.4"
             value={weightInput}
             onChange={(e) => setWeightInput(e.target.value)}
+            aria-label="Вес за выбранную дату"
           />
           <button
             type="button"
@@ -423,6 +492,16 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
             {savingWeight ? '...' : 'Сохранить'}
           </button>
         </div>
+        {weightDate === today && (
+          <button
+            type="button"
+            onClick={() => setShowWeightDate((v) => !v)}
+            className="min-h-[44px] flex items-center gap-1.5 text-xs font-medium text-muted"
+          >
+            <CalendarDays className="w-4 h-4" />
+            {showWeightDate ? 'Скрыть выбор даты' : 'Записать вес за другую дату'}
+          </button>
+        )}
       </div>
 
       {/* Тренировка */}
@@ -443,6 +522,38 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
               </span>
             )
           )}
+        </div>
+        <div className="grid grid-cols-7 gap-1.5">
+          {[1, 2, 3, 4, 5, 6, 7].map((wd) => {
+            const dayIso = addDaysISO(weekStart, wd - 1);
+            const isToday = dayIso === today;
+            const done = weekDoneDays.has(wd);
+            const planned = weekPlanDays.has(wd);
+            return (
+              <div
+                key={wd}
+                className={`rounded-lg border py-1.5 flex flex-col items-center gap-1 ${
+                  isToday ? 'border-accent' : 'border-border'
+                } ${done ? 'bg-accent-soft' : 'bg-surface-2'}`}
+                aria-label={`${WEEKDAY_LABELS[wd]}: ${
+                  done ? 'тренировка выполнена' : planned ? 'тренировка по плану' : 'без тренировки'
+                }`}
+              >
+                <span
+                  className={`text-[10px] leading-none ${
+                    isToday ? 'text-accent font-semibold' : 'text-muted'
+                  }`}
+                >
+                  {WEEKDAY_SHORT[wd]}
+                </span>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    done ? 'bg-accent' : planned ? 'bg-muted' : 'bg-transparent'
+                  }`}
+                />
+              </div>
+            );
+          })}
         </div>
         {!activeDraftName && plannedName && (
           <p className="text-sm text-muted">

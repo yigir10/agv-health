@@ -44,6 +44,7 @@ export function GymPage() {
   const [tplItems, setTplItems] = useState<Array<{ exerciseId: string; sets: number; reps: number }>>([]);
   const [savingTpl, setSavingTpl] = useState(false);
   const [savingScheduleDay, setSavingScheduleDay] = useState<number | null>(null);
+  const [selectedDay, setSelectedDay] = useState<number>(() => getWeekdayISO(todayISO()));
 
   const loadGymData = useCallback(async () => {
     if (!user) return;
@@ -208,6 +209,9 @@ export function GymPage() {
     }
     setSavingTpl(true);
     try {
+      const oldItemIds = editingTemplateId
+        ? (templates.find((t) => t.id === editingTemplateId)?.items ?? []).map((it) => it.id)
+        : [];
       let templateId = editingTemplateId;
       if (editingTemplateId) {
         const { error: updErr } = await supabase
@@ -217,16 +221,6 @@ export function GymPage() {
           .eq('user_id', user.id);
         if (updErr) {
           showToast('Не удалось сохранить шаблон', 'error');
-          return;
-        }
-        const { error: delErr } = await supabase
-          .from('workout_template_items')
-          .delete()
-          .eq('template_id', editingTemplateId)
-          .eq('user_id', user.id);
-        if (delErr) {
-          showToast('Не удалось обновить упражнения шаблона', 'error');
-          void loadGymData();
           return;
         }
       } else {
@@ -247,6 +241,8 @@ export function GymPage() {
         templateId = (tpl as WorkoutTemplate).id;
       }
 
+      // Сначала вставляем новые упражнения, потом удаляем старые по их id:
+      // если вставка не удалась, старый состав шаблона не теряется.
       const { error: itemsErr } = await supabase.from('workout_template_items').insert(
         tplItems.map((it, idx) => ({
           user_id: user.id,
@@ -258,12 +254,27 @@ export function GymPage() {
         })),
       );
 
-      const wasEditing = Boolean(editingTemplateId);
       if (itemsErr) {
         showToast('Не удалось сохранить упражнения шаблона', 'error');
         void loadGymData();
         return;
       }
+
+      if (editingTemplateId && oldItemIds.length > 0) {
+        const { error: delErr } = await supabase
+          .from('workout_template_items')
+          .delete()
+          .eq('template_id', editingTemplateId)
+          .eq('user_id', user.id)
+          .in('id', oldItemIds);
+        if (delErr) {
+          showToast('Упражнения добавлены, но старые не удалились — проверь шаблон', 'error');
+          void loadGymData();
+          return;
+        }
+      }
+
+      const wasEditing = Boolean(editingTemplateId);
       closeTemplateModal();
       showToast(wasEditing ? 'Шаблон сохранён' : 'Шаблон создан', 'ok');
       void loadGymData();
@@ -469,31 +480,54 @@ export function GymPage() {
 
       <section className="space-y-2.5">
         <h2 className="text-sm font-medium text-muted">Расписание по дням</h2>
-        <div className="card space-y-2">
-          {[1, 2, 3, 4, 5, 6, 7].map((wd) => (
-            <div key={wd} className="flex items-center gap-2">
-              <span
-                className={`text-sm w-8 shrink-0 ${
-                  wd === todayWeekday ? 'text-accent font-semibold' : 'text-muted'
-                }`}
-              >
-                {WEEKDAY_SHORT[wd]}
-              </span>
-              <select
-                className="field flex-1"
-                value={scheduleMap.get(wd) ?? ''}
-                disabled={savingScheduleDay !== null}
-                onChange={(e) => void saveScheduleDay(wd, e.target.value)}
-              >
-                <option value="">— не задано —</option>
-                {templates.map((tpl) => (
-                  <option key={tpl.id} value={tpl.id}>
-                    {tpl.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ))}
+        <div className="card space-y-3">
+          <div className="grid grid-cols-7 gap-1.5">
+            {[1, 2, 3, 4, 5, 6, 7].map((wd) => {
+              const active = selectedDay === wd;
+              const hasPlan = Boolean(scheduleMap.get(wd));
+              return (
+                <button
+                  key={wd}
+                  type="button"
+                  onClick={() => setSelectedDay(wd)}
+                  aria-pressed={active}
+                  className={`min-h-[44px] rounded-xl border text-xs font-medium flex flex-col items-center justify-center gap-1 ${
+                    active
+                      ? 'border-accent bg-accent-soft text-text'
+                      : 'border-border bg-surface-2 text-muted'
+                  }`}
+                >
+                  <span>{WEEKDAY_SHORT[wd]}</span>
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${hasPlan ? 'bg-accent' : 'bg-transparent'}`}
+                  />
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-2">
+            <span
+              className={`text-sm w-8 shrink-0 ${
+                selectedDay === todayWeekday ? 'text-accent font-semibold' : 'text-muted'
+              }`}
+            >
+              {WEEKDAY_SHORT[selectedDay]}
+            </span>
+            <select
+              className="field flex-1"
+              value={scheduleMap.get(selectedDay) ?? ''}
+              disabled={savingScheduleDay !== null}
+              onChange={(e) => void saveScheduleDay(selectedDay, e.target.value)}
+              aria-label={`Тренировка на ${WEEKDAY_LABELS[selectedDay]}`}
+            >
+              <option value="">— не задано —</option>
+              {templates.map((tpl) => (
+                <option key={tpl.id} value={tpl.id}>
+                  {tpl.name}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </section>
 
@@ -528,6 +562,7 @@ export function GymPage() {
       {showTemplateModal && (
         <div className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center">
           <div className="sheet-panel w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[88vh] flex flex-col pb-safe">
+            <div className="sheet-handle" />
             <div className="flex items-center justify-between p-4 border-b border-border">
               <h2 className="font-semibold">
                 {editingTemplateId ? 'Изменить шаблон' : 'Новый шаблон'}

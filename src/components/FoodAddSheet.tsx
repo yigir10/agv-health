@@ -1,4 +1,4 @@
-import { Camera, PenLine, ScanBarcode, Sparkles, Star, X } from 'lucide-react';
+import { Camera, Image as ImageIcon, PenLine, ScanBarcode, Sparkles, Star, X } from 'lucide-react';
 import { useEffect, useState, type ChangeEvent } from 'react';
 import { useApp } from '../context/AppContext';
 import { fileToCompressedBase64, parseFoodWithAI } from '../lib/aiFood';
@@ -563,6 +563,7 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
       }}
     >
       <div className="sheet-panel w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[92vh] flex flex-col pb-safe">
+        <div className="sheet-handle" />
         <div className="flex items-center justify-between px-4 pt-4 pb-3 border-b border-border">
           <h2 className="text-lg font-semibold">Добавить еду</h2>
           <button
@@ -889,17 +890,50 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                         value={aiText}
                         onChange={(e) => setAiText(e.target.value)}
                       />
-                      <label className="btn-secondary cursor-pointer w-full">
-                        <Camera className="w-4 h-4" />
-                        {aiImageFile ? `Фото: ${aiImageFile.name}` : 'Прикрепить фото тарелки'}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          className="hidden"
-                          onChange={(e) => setAiImageFile(e.target.files?.[0] ?? null)}
-                        />
-                      </label>
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-2">
+                          <label className="btn-secondary cursor-pointer flex-1 min-h-[44px]">
+                            <Camera className="w-4 h-4" />
+                            Сфоткать тарелку
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              className="hidden"
+                              onChange={(e) => {
+                                setAiImageFile(e.target.files?.[0] ?? null);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          <label className="btn-secondary cursor-pointer flex-1 min-h-[44px]">
+                            <ImageIcon className="w-4 h-4" />
+                            Из галереи
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                setAiImageFile(e.target.files?.[0] ?? null);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                        </div>
+                        {aiImageFile && (
+                          <div className="flex items-center justify-between gap-2 bg-surface-2 border border-border rounded-xl pl-3 pr-1 py-0.5">
+                            <span className="text-xs text-muted truncate">Фото: {aiImageFile.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => setAiImageFile(null)}
+                              className="w-11 h-11 rounded-lg flex items-center justify-center text-muted shrink-0"
+                              aria-label="Убрать фото"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
                       <button
                         type="button"
                         className="btn-primary w-full"

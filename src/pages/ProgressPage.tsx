@@ -1,11 +1,11 @@
-import { Check, Pencil, Scale, Trash2, X } from 'lucide-react';
+import { Check, Dumbbell, Pencil, Scale, Trash2, Utensils, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
-  Line,
-  LineChart,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -81,6 +81,14 @@ export function ProgressPage() {
   const [editWeightValue, setEditWeightValue] = useState('');
   const [savingWeightEdit, setSavingWeightEdit] = useState(false);
 
+  const deltaTone = (delta: number | null): string => {
+    if (delta === null || Math.abs(delta) <= 0.05) return 'text-muted';
+    const goal = profile?.goal ?? null;
+    if (goal === 'lose') return delta < 0 ? 'text-ok' : 'text-danger';
+    if (goal === 'gain') return delta > 0 ? 'text-ok' : 'text-danger';
+    return 'text-accent';
+  };
+
   const loadData = useCallback(async () => {
     if (!user) return;
     const cutoff30 = addDaysISO(todayISO(), -29);
@@ -91,14 +99,25 @@ export function ProgressPage() {
       cachedFetch<Exercise[]>(user.id, 'progress_exercises', () =>
         supabase.from('exercises').select('*').eq('user_id', user.id).order('name'),
       ),
-      cachedFetch<WorkoutSet[]>(user.id, 'progress_sets', () =>
-        supabase
-          .from('workout_sets')
-          .select('*')
-          .eq('user_id', user.id)
-          .eq('completed', true)
-          .order('created_at'),
-      ),
+      cachedFetch<WorkoutSet[]>(user.id, 'progress_sets', async () => {
+        const PAGE = 1000;
+        const MAX = 20000;
+        const all: WorkoutSet[] = [];
+        for (let from = 0; from < MAX; from += PAGE) {
+          const { data, error } = await supabase
+            .from('workout_sets')
+            .select('*')
+            .eq('user_id', user.id)
+            .eq('completed', true)
+            .order('created_at')
+            .range(from, from + PAGE - 1);
+          if (error) return { data: all.length > 0 ? all : null, error };
+          const rows = (data ?? []) as WorkoutSet[];
+          all.push(...rows);
+          if (rows.length < PAGE) break;
+        }
+        return { data: all, error: null };
+      }),
       cachedFetch<FoodLog[]>(user.id, 'progress_food_logs', () =>
         supabase
           .from('food_logs')
@@ -156,8 +175,8 @@ export function ProgressPage() {
       ];
       setSets(mergedSets);
       const usedIds = Array.from(new Set(mergedSets.map((x) => x.exercise_id)));
-      if (usedIds.length > 0 && !selectedExId) {
-        setSelectedExId(usedIds[0]);
+      if (usedIds.length > 0) {
+        setSelectedExId((prev) => prev || usedIds[0]);
       }
     }
 
@@ -191,7 +210,7 @@ export function ProgressPage() {
           .slice(0, 60),
       );
     }
-  }, [user, selectedExId]);
+  }, [user]);
 
   useEffect(() => {
     void loadData();
@@ -639,11 +658,7 @@ export function ProgressPage() {
               <div className="text-xs text-muted">Динамика тренда</div>
               <div className="text-2xl font-bold mt-1">
                 {trendDelta !== null ? (
-                  <span
-                    className={
-                      trendDelta < -0.05 ? 'text-ok' : trendDelta > 0.05 ? 'text-danger' : ''
-                    }
-                  >
+                  <span className={deltaTone(trendDelta)}>
                     {trendDelta < -0.05 ? '↓' : trendDelta > 0.05 ? '↑' : '→'}{' '}
                     {fmtNum(Math.abs(trendDelta))} кг
                   </span>
@@ -677,7 +692,13 @@ export function ProgressPage() {
                 </div>
               ) : (
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={filteredTrend} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
+                <AreaChart data={filteredTrend} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
+                  <defs>
+                    <linearGradient id="weightTrendFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.32} />
+                      <stop offset="100%" stopColor="var(--accent)" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
                   <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
                   <XAxis dataKey="label" stroke="var(--muted)" fontSize={11} />
                   <YAxis stroke="var(--muted)" fontSize={11} domain={['auto', 'auto']} />
@@ -690,20 +711,22 @@ export function ProgressPage() {
                       fontSize: 12,
                     }}
                   />
-                  <Line
+                  <Area
                     type="monotone"
                     dataKey="weight_kg"
                     name="Вес"
                     stroke="var(--muted)"
                     strokeWidth={1}
+                    fill="transparent"
                     dot={{ r: 3, fill: 'var(--muted)' }}
                   />
-                  <Line
+                  <Area
                     type="monotone"
                     dataKey="trend"
                     name="Тренд 7д"
                     stroke="var(--accent)"
                     strokeWidth={2.5}
+                    fill="url(#weightTrendFill)"
                     dot={false}
                   />
                   {targetWeight != null && (
@@ -720,13 +743,13 @@ export function ProgressPage() {
                       }}
                     />
                   )}
-                </LineChart>
+                </AreaChart>
               </ResponsiveContainer>
             )}
             </div>
             {targetWeight != null && (
               <p className="text-[11px] text-muted px-1">
-                Пунктир — желаемый вес {fmtNum(targetWeight)} кг. Синяя линия — 7-дневный тренд.
+                Пунктир — желаемый вес {fmtNum(targetWeight)} кг. Цветная линия — 7-дневный тренд.
               </p>
             )}
           </div>
@@ -735,15 +758,7 @@ export function ProgressPage() {
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-medium">Сводка за 30 дней</h2>
               {monthSummary.weightChange !== null && (
-                <span
-                  className={`text-xs font-medium ${
-                    monthSummary.weightChange < -0.05
-                      ? 'text-ok'
-                      : monthSummary.weightChange > 0.05
-                        ? 'text-danger'
-                        : 'text-muted'
-                  }`}
-                >
+                <span className={`text-xs font-medium ${deltaTone(monthSummary.weightChange)}`}>
                   вес {monthSummary.weightChange > 0 ? '+' : ''}
                   {fmtNum(monthSummary.weightChange)} кг
                 </span>
@@ -873,8 +888,11 @@ export function ProgressPage() {
             </div>
           </div>
           {usedExercises.length === 0 ? (
-            <div className="card text-sm text-muted text-center py-8">
-              Выполни первую тренировку в разделе «Зал», чтобы здесь появился график рабочих весов.
+            <div className="card text-center py-10 space-y-2">
+              <Dumbbell className="w-8 h-8 mx-auto text-muted opacity-60" />
+              <p className="text-sm text-muted">
+                Выполни первую тренировку в разделе «Зал», чтобы здесь появился график рабочих весов.
+              </p>
             </div>
           ) : (
             <>
@@ -917,10 +935,16 @@ export function ProgressPage() {
 
               <div className="card h-64">
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart
+                  <AreaChart
                     data={exerciseChart.points}
                     margin={{ top: 8, right: 8, bottom: 0, left: -18 }}
                   >
+                    <defs>
+                      <linearGradient id="exerciseAreaFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.35} />
+                        <stop offset="100%" stopColor="var(--accent)" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
                     <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
                     <XAxis dataKey="label" stroke="var(--muted)" fontSize={11} />
                     <YAxis stroke="var(--muted)" fontSize={11} domain={['auto', 'auto']} />
@@ -933,15 +957,16 @@ export function ProgressPage() {
                         fontSize: 12,
                       }}
                     />
-                    <Line
+                    <Area
                       type="monotone"
                       dataKey="maxWeight"
                       name="Макс. вес (кг)"
                       stroke="var(--accent)"
                       strokeWidth={2.5}
+                      fill="url(#exerciseAreaFill)"
                       dot={{ r: 3.5, fill: 'var(--accent)' }}
                     />
-                  </LineChart>
+                  </AreaChart>
                 </ResponsiveContainer>
               </div>
 
@@ -984,8 +1009,11 @@ export function ProgressPage() {
       ) : (
         <div className="space-y-4">
           {foodLogs.length === 0 ? (
-            <div className="card text-sm text-muted text-center py-8">
-              Записывай еду на экране «Еда» — здесь появится график калорий за 14 дней и средние за неделю.
+            <div className="card text-center py-10 space-y-2">
+              <Utensils className="w-8 h-8 mx-auto text-muted opacity-60" />
+              <p className="text-sm text-muted">
+                Записывай еду на экране «Еда» — здесь появится график калорий за 14 дней и средние за неделю.
+              </p>
             </div>
           ) : (
             <>

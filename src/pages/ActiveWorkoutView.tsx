@@ -40,6 +40,7 @@ export function ActiveWorkoutView({
   const defaultRest = profile?.rest_seconds ?? 90;
   const [restEndsAt, setRestEndsAt] = useState<number | null>(null);
   const [restLeft, setRestLeft] = useState<number | null>(null);
+  const [restTotal, setRestTotal] = useState(0);
 
   useEffect(() => {
     saveActiveDraft(draft);
@@ -61,6 +62,7 @@ export function ActiveWorkoutView({
         }
         setRestEndsAt(null);
         setRestLeft(null);
+        setRestTotal(0);
         showToast('Отдых окончен', 'info');
       }
     };
@@ -142,6 +144,7 @@ export function ActiveWorkoutView({
         : { completed: false, completedAt: undefined },
     );
     if (nextDone) {
+      setRestTotal(defaultRest);
       setRestEndsAt(Date.now() + defaultRest * 1000);
       if (typeof navigator.vibrate === 'function') {
         navigator.vibrate(25);
@@ -206,6 +209,14 @@ export function ActiveWorkoutView({
   };
 
   const removeExercise = (exIdx: number) => {
+    const ex = draft.exercises[exIdx];
+    if (!ex) return;
+    const hasProgress = ex.sets.some(
+      (s) => s.completed || s.weight.trim() !== '' || s.reps.trim() !== '',
+    );
+    if (hasProgress && !window.confirm(`Убрать упражнение «${ex.name}» из тренировки?`)) {
+      return;
+    }
     setDraft((prev) => ({
       ...prev,
       exercises: prev.exercises.filter((_, i) => i !== exIdx),
@@ -277,9 +288,20 @@ export function ActiveWorkoutView({
     e.name.toLowerCase().includes(pickerSearch.trim().toLowerCase()),
   );
 
+  const totalSets = draft.exercises.reduce((acc, ex) => acc + ex.sets.length, 0);
+  const doneSets = draft.exercises.reduce(
+    (acc, ex) => acc + ex.sets.filter((s) => s.completed).length,
+    0,
+  );
+  const workoutPct = totalSets > 0 ? Math.round((doneSets / totalSets) * 100) : 0;
+  const restPct =
+    restTotal > 0 && restLeft !== null
+      ? Math.max(0, Math.min(100, (restLeft / restTotal) * 100))
+      : 0;
+
   return (
     <div className="screen-enter fixed inset-0 z-50 bg-bg flex flex-col pt-safe">
-      <header className="px-4 py-3 border-b border-border flex items-center justify-between gap-2">
+      <header className="px-4 py-3 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={cancelWorkout}
@@ -298,6 +320,18 @@ export function ActiveWorkoutView({
           {finishing ? '...' : 'Готово'}
         </button>
       </header>
+
+      <div className="px-4 pt-2 pb-2.5 space-y-1.5 border-b border-border">
+        <div className="flex justify-between text-[11px] text-muted tabular-nums">
+          <span>Выполнено подходов</span>
+          <span>
+            {doneSets} / {totalSets}
+          </span>
+        </div>
+        <div className="h-1.5 rounded-full bg-surface-2 overflow-hidden">
+          <div className="bar-fill h-full bg-accent" style={{ width: `${workoutPct}%` }} />
+        </div>
+      </div>
 
       <div className="flex-1 overflow-y-auto p-4 pb-36 space-y-4">
         {draft.exercises.map((ex, exIdx) => {
@@ -399,36 +433,47 @@ export function ActiveWorkoutView({
       {/* Плавающий таймер отдыха */}
       {restEndsAt !== null && restLeft !== null && (
         <div className="fixed bottom-4 inset-x-4 z-50 max-w-lg mx-auto pb-safe">
-          <div className="bg-surface-2 border border-accent rounded-2xl px-4 py-3 flex items-center justify-between gap-2">
-            <div>
-              <div className="text-[11px] text-muted">Отдых</div>
-              <div className="text-xl font-bold tabular-nums">{formatTimer(restLeft)}</div>
+          <div className="bg-surface-2 border border-accent rounded-2xl px-4 pt-3 pb-2 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[11px] text-muted">Отдых</div>
+                <div className="text-xl font-bold tabular-nums">{formatTimer(restLeft)}</div>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className="btn-secondary min-h-[44px] px-3 text-sm tabular-nums"
+                  onClick={() => setRestEndsAt((prev) => (prev === null ? null : prev - 15000))}
+                >
+                  −15с
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary min-h-[44px] px-3 text-sm tabular-nums"
+                  onClick={() => {
+                    setRestTotal((t) => t + 15);
+                    setRestEndsAt((prev) =>
+                      prev === null ? Date.now() + 15000 : prev + 15000,
+                    );
+                  }}
+                >
+                  +15с
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary min-h-[44px] px-3 text-sm"
+                  onClick={() => {
+                    setRestEndsAt(null);
+                    setRestLeft(null);
+                    setRestTotal(0);
+                  }}
+                >
+                  Пропустить
+                </button>
+              </div>
             </div>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                className="btn-secondary min-h-[44px] px-3 text-sm tabular-nums"
-                onClick={() => setRestEndsAt((prev) => (prev === null ? null : prev - 15000))}
-              >
-                −15с
-              </button>
-              <button
-                type="button"
-                className="btn-secondary min-h-[44px] px-3 text-sm tabular-nums"
-                onClick={() => setRestEndsAt((prev) => (prev === null ? Date.now() + 15000 : prev + 15000))}
-              >
-                +15с
-              </button>
-              <button
-                type="button"
-                className="btn-primary min-h-[44px] px-3 text-sm"
-                onClick={() => {
-                  setRestEndsAt(null);
-                  setRestLeft(null);
-                }}
-              >
-                Пропустить
-              </button>
+            <div className="h-1.5 rounded-full bg-surface overflow-hidden">
+              <div className="bar-fill h-full bg-accent" style={{ width: `${restPct}%` }} />
             </div>
           </div>
         </div>
@@ -438,6 +483,7 @@ export function ActiveWorkoutView({
       {showPicker && (
         <div className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center">
           <div className="sheet-panel w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[82vh] flex flex-col pb-safe">
+            <div className="sheet-handle" />
             <div className="flex items-center justify-between p-4 border-b border-border">
               <h2 className="font-semibold">Выбрать упражнение</h2>
               <button

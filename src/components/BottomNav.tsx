@@ -16,7 +16,7 @@ const ITEMS: Array<{ id: AppTab; label: string; icon: typeof Home }> = [
 
 export function BottomNav({ activeTab, onChange }: BottomNavProps) {
   return (
-    <nav className="bottom-nav fixed bottom-0 inset-x-0 z-40 border-t border-border">
+    <nav className="bottom-nav fixed bottom-0 inset-x-0 z-40 border-t border-border pb-safe">
       <div className="max-w-lg mx-auto grid grid-cols-5 h-16 items-stretch">
         {ITEMS.map((item) => {
           const active = item.id === activeTab;
@@ -27,7 +27,7 @@ export function BottomNav({ activeTab, onChange }: BottomNavProps) {
                 type="button"
                 onClick={() => onChange('coach')}
                 aria-label="Коч"
-                className="relative flex flex-col items-center justify-end pb-1.5 h-full"
+                className="relative flex flex-col items-center justify-end pb-2 h-full"
               >
                 <span
                   className={`absolute -top-5 w-14 h-14 rounded-full flex items-center justify-center border-4 border-bg bg-accent text-accent-fg transition-all duration-200 ${
@@ -40,7 +40,7 @@ export function BottomNav({ activeTab, onChange }: BottomNavProps) {
                   <Sparkles className="w-6 h-6" strokeWidth={active ? 2.3 : 2} />
                 </span>
                 <span
-                  className={`text-[10px] font-semibold leading-none mt-[3.4rem] transition-colors ${
+                  className={`text-[10px] font-semibold leading-none transition-colors ${
                     active ? 'text-accent' : 'text-muted'
                   }`}
                 >

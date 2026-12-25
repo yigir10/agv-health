@@ -1,5 +1,5 @@
 import { Brain, Send, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
 import { formatRuDate } from '../lib/dates';
@@ -26,6 +26,24 @@ const SUGGESTIONS = [
 function sizeKb(parts: string[]): string {
   const bytes = new Blob(parts).size;
   return `${(bytes / 1024).toFixed(1)} КБ`;
+}
+
+function renderInlineBold(text: string): ReactNode[] {
+  return text.split(/(\*\*[^*]+\*\*)/g).map((part, i) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={i}>{part.slice(2, -2)}</strong>;
+    }
+    return <Fragment key={i}>{part}</Fragment>;
+  });
+}
+
+function renderCoachText(text: string): ReactNode {
+  return text.split('\n').map((line, i) => (
+    <Fragment key={i}>
+      {i > 0 && <br />}
+      {renderInlineBold(line)}
+    </Fragment>
+  ));
 }
 
 export function CoachPage() {
@@ -147,14 +165,12 @@ export function CoachPage() {
   const firstDate = messages.length > 0 ? formatRuDate(messages[0].created_at.slice(0, 10)) : 'Пока нет сообщений';
 
   return (
-    <div className="max-w-lg mx-auto w-full px-4 pt-4 pt-safe page-enter" style={{ height: 'calc(100dvh - 4rem)' }}>
+    <div className="max-w-lg mx-auto w-full px-4 pt-4 pt-safe page-enter" style={{ height: 'calc(100dvh - 4rem - env(safe-area-inset-bottom, 0px))' }}>
       <div className="flex flex-col h-full min-h-0">
         <header className="flex items-center justify-between gap-2 pb-2">
           <div className="min-w-0">
             <h1 className="text-2xl font-bold">Коч</h1>
-            <p className="text-[11px] text-muted">
-              ИИ-тренер видит твои данные, записывает еду, вес и тренировки, меняет расписание и умеет искать в интернете
-            </p>
+            <p className="text-[11px] text-muted">Видит твои данные и меняет записи</p>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -275,7 +291,17 @@ export function CoachPage() {
           <>
             <div className="flex-1 overflow-y-auto space-y-3 py-3">
               {loading ? (
-                <div className="text-center text-sm text-muted py-8">Загружаю чат...</div>
+                <div className="space-y-3">
+                  <div className="flex justify-end">
+                    <div className="skeleton h-10 w-2/5" />
+                  </div>
+                  <div className="flex justify-start">
+                    <div className="skeleton h-24 w-4/5" />
+                  </div>
+                  <div className="flex justify-end">
+                    <div className="skeleton h-10 w-1/3" />
+                  </div>
+                </div>
               ) : messages.length === 0 ? (
                 <div className="space-y-3">
                   <div className="card text-sm text-muted">
@@ -304,7 +330,7 @@ export function CoachPage() {
                           : 'bg-surface border border-border text-text'
                       }`}
                     >
-                      {m.content}
+                      {renderCoachText(m.content)}
                     </div>
                   </div>
                 ))
@@ -313,9 +339,13 @@ export function CoachPage() {
                 <div className="flex justify-start">
                   <div className="max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm bg-surface border border-border text-text whitespace-pre-wrap break-words">
                     {streamText ? (
-                      streamText
+                      renderCoachText(streamText)
                     ) : (
-                      <span className="text-muted">Думаю...</span>
+                      <span className="inline-flex items-center gap-1 py-1" aria-label="Коч печатает">
+                        <span className="typing-dot" />
+                        <span className="typing-dot" />
+                        <span className="typing-dot" />
+                      </span>
                     )}
                   </div>
                 </div>
@@ -324,7 +354,7 @@ export function CoachPage() {
             </div>
 
             {messages.length > 0 && !sending && (
-              <div className="flex gap-2 overflow-x-auto pb-2 -mx-4 px-4">
+              <div className="flex gap-2 overflow-x-auto no-scrollbar pb-2 -mx-4 px-4">
                 {SUGGESTIONS.map((s) => (
                   <button
                     key={s}
@@ -346,6 +376,12 @@ export function CoachPage() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 disabled={sending}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void send();
+                  }
+                }}
               />
               <button
                 type="button"

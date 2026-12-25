@@ -98,13 +98,19 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
   useEffect(() => {
     if (!copyOpen || !user || !copySourceDate) return;
     let cancelled = false;
+    setCopyPreview(null);
     supabase
       .from('food_logs')
       .select('meal_type, kcal')
       .eq('user_id', user.id)
       .eq('log_date', copySourceDate)
-      .then(({ data }) => {
+      .then(({ data, error }) => {
         if (cancelled) return;
+        if (error) {
+          setCopyPreview(null);
+          showToast('Не удалось проверить еду за этот день', 'error');
+          return;
+        }
         const rows = (data ?? []) as Array<{ meal_type: MealType; kcal: number }>;
         setCopyPreview(
           MEAL_ORDER.map((m) => {
@@ -120,7 +126,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
     return () => {
       cancelled = true;
     };
-  }, [copyOpen, copySourceDate, user]);
+  }, [copyOpen, copySourceDate, user, showToast]);
 
   const addQuickFood = async (food: FoodItem) => {
     if (!user) return;
@@ -380,7 +386,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
       <SyncBanner />
 
       <div className="card space-y-3 tabular-nums">
-        <div className="flex items-end justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div>
             <div className="text-xs text-muted">Съедено</div>
             <div className="text-2xl font-bold">
@@ -388,8 +394,19 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
               <span className="text-sm font-normal text-muted">/ {kcalGoal} ккал</span>
             </div>
           </div>
-          <div className={`text-sm font-semibold ${kcalLeft < 0 ? 'text-danger' : 'text-accent'}`}>
-            {kcalLeft >= 0 ? `Осталось ${kcalLeft}` : `Сверх +${Math.abs(kcalLeft)}`}
+          <div className="flex items-center gap-2 shrink-0">
+            <span className={`text-sm font-semibold ${kcalLeft < 0 ? 'text-danger' : 'text-accent'}`}>
+              {kcalLeft >= 0 ? `Осталось ${kcalLeft}` : `Сверх +${Math.abs(kcalLeft)}`}
+            </span>
+            <button
+              type="button"
+              onClick={openCopyModal}
+              className="w-11 h-11 shrink-0 rounded-xl bg-surface-2 border border-border flex items-center justify-center text-muted"
+              aria-label="Скопировать еду из другого дня"
+              title="Скопировать еду из другого дня"
+            >
+              <Copy className="w-4 h-4" />
+            </button>
           </div>
         </div>
 
@@ -417,15 +434,6 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
         </div>
       </div>
 
-      <button
-        type="button"
-        className="btn-secondary w-full min-h-[44px] text-sm"
-        onClick={openCopyModal}
-      >
-        <Copy className="w-4 h-4" />
-        Скопировать еду из другого дня
-      </button>
-
       {quickFoods.length > 0 && (
         <section className="card space-y-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -451,14 +459,14 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
               </button>
             ))}
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar -mx-4 px-4">
             {quickFoods.map((f) => (
               <button
                 key={f.id}
                 type="button"
                 disabled={addingQuick === f.id}
                 onClick={() => void addQuickFood(f)}
-                className="min-h-[44px] px-3 rounded-xl bg-surface-2 border border-border text-xs flex items-center gap-1.5 active:opacity-80 disabled:opacity-50"
+                className="shrink-0 min-h-[44px] px-3 rounded-xl bg-surface-2 border border-border text-xs flex items-center gap-1.5 active:opacity-80 disabled:opacity-50"
               >
                 {f.is_favorite && (
                   <Star className="w-3.5 h-3.5 text-accent shrink-0" fill="currentColor" />
@@ -477,9 +485,10 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
         {MEAL_ORDER.map((meal) => {
           const mealLogs = logs.filter((r) => r.meal_type === meal);
           const mealKcal = Math.round(mealLogs.reduce((s, r) => s + Number(r.kcal), 0));
+          const isEmpty = mealLogs.length === 0;
           return (
-            <section key={meal} className="card space-y-2.5">
-              <div className="flex items-center justify-between">
+            <section key={meal} className={isEmpty ? 'card !p-0' : 'card space-y-2.5'}>
+              <div className={`flex items-center justify-between ${isEmpty ? 'py-2.5 px-3.5' : ''}`}>
                 <div className="flex items-baseline gap-2">
                   <h2 className="font-semibold">{MEAL_LABELS[meal]}</h2>
                   <span className="text-xs text-muted tabular-nums">{mealKcal} ккал</span>
@@ -580,6 +589,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
       {copyOpen && (
         <div className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center">
           <div className="sheet-panel w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[85vh] flex flex-col pb-safe">
+            <div className="sheet-handle" />
             <div className="flex items-center justify-between p-4 border-b border-border">
               <h2 className="font-semibold">Скопировать еду из дня</h2>
               <button

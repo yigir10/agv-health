@@ -305,11 +305,13 @@ export async function importAllDataJSON(
     tables.push('workout_schedule');
   }
 
-  // coach_memories и coach_messages: обычный upsert по id
+  // coach_memories и coach_messages: вставка с пропуском дублей по id (без права UPDATE)
   for (const table of ['coach_memories', 'coach_messages'] as const) {
     const rows = toObjectRows(data[table]).map((r) => ({ ...r, user_id: userId }));
     if (rows.length === 0) continue;
-    const { error } = await supabase.from(table).upsert(rows);
+    const { error } = await supabase
+      .from(table)
+      .upsert(rows, { onConflict: 'id', ignoreDuplicates: true });
     if (error) throw new Error(`Не удалось импортировать ${table}: ${error.message}. ${partialNote(table)}`);
     imported += rows.length;
     tables.push(table);

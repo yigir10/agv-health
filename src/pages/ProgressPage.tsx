@@ -23,7 +23,13 @@ import {
 } from '../lib/dates';
 import { fmtNum, parseNum, round1 } from '../lib/numbers';
 import { cachedFetch } from '../lib/offlineCache';
-import { getQueuedFoods, getQueuedWeights, getQueuedWorkouts } from '../lib/offlineQueue';
+import {
+  enqueueWeight,
+  getQueuedFoods,
+  getQueuedWeights,
+  getQueuedWorkouts,
+  removeQueuedWeight,
+} from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
 import type { Exercise, FoodLog, WeightLog, Workout, WorkoutSet } from '../types/database';
 
@@ -57,7 +63,7 @@ function formatForecastDate(iso: string): string {
 }
 
 export function ProgressPage() {
-  const { user, profile, refreshProfile, dataVersion, showToast } = useApp();
+  const { user, profile, refreshProfile, dataVersion, showToast, syncNow } = useApp();
   const [mode, setMode] = useState<ProgressMode>('weight');
   const [rangeDays, setRangeDays] = useState<RangeDays>(30);
 
@@ -203,19 +209,26 @@ export function ProgressPage() {
   const trendDelta =
     latestTrend && firstTrend ? latestTrend.trend - firstTrend.trend : null;
 
-  const deleteWeight = async (id: string) => {
+  const deleteWeight = async (w: WeightLog) => {
     if (!user) return;
     if (!window.confirm('Удалить запись веса?')) return;
+    if (w.id.startsWith('queued-')) {
+      removeQueuedWeight(user.id, w.log_date);
+      setWeights((prev) => prev.filter((x) => x.id !== w.id));
+      showToast('Запись удалена из очереди', 'info');
+      void syncNow();
+      return;
+    }
     const { error } = await supabase
       .from('weight_logs')
       .delete()
-      .eq('id', id)
+      .eq('id', w.id)
       .eq('user_id', user.id);
     if (error) {
       showToast('Не удалось удалить запись веса', 'error');
       return;
     }
-    setWeights((prev) => prev.filter((w) => w.id !== id));
+    setWeights((prev) => prev.filter((x) => x.id !== w.id));
     await refreshProfile();
   };
 
@@ -268,6 +281,23 @@ export function ProgressPage() {
     const sameDateOther = weights.find((x) => x.id !== w.id && x.log_date === editWeightDate);
     if (sameDateOther) {
       showToast('На эту дату уже есть другая запись веса', 'info');
+      return;
+    }
+    if (w.id.startsWith('queued-')) {
+      removeQueuedWeight(user.id, w.log_date);
+      enqueueWeight({ user_id: user.id, log_date: editWeightDate, weight_kg: val });
+      setWeights((prev) =>
+        prev
+          .map((x) =>
+            x.id === w.id
+              ? { ...x, id: `queued-${editWeightDate}`, log_date: editWeightDate, weight_kg: val }
+              : x,
+          )
+          .sort((a, b) => a.log_date.localeCompare(b.log_date)),
+      );
+      setEditWeightId(null);
+      showToast('Запись в очереди обновлена', 'ok');
+      void syncNow();
       return;
     }
     setSavingWeightEdit(true);
@@ -790,7 +820,12 @@ export function ProgressPage() {
                       </div>
                     ) : (
                       <div className="flex items-center justify-between">
-                        <span className="text-sm text-muted">{formatShortDate(w.log_date)}</span>
+                        <span className="text-sm text-muted">
+                          {formatShortDate(w.log_date)}
+                          {w.id.startsWith('queued-') && (
+                            <span className="text-accent"> · ждёт отправки</span>
+                          )}
+                        </span>
                         <div className="flex items-center gap-1">
                           <span className="text-sm font-semibold">{fmtNum(w.weight_kg)} кг</span>
                           <button
@@ -803,7 +838,7 @@ export function ProgressPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => void deleteWeight(w.id)}
+                            onClick={() => void deleteWeight(w)}
                             className="w-11 h-11 rounded-lg text-muted flex items-center justify-center"
                             aria-label="Удалить запись веса"
                           >

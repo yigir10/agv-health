@@ -642,7 +642,7 @@ begin
             'Content-Type', 'application/json',
             'x-cron-secret', (select cron_secret from public.push_config where id = 1)
           ),
-          body := '{}'::jsonb,
+          body := '{"action":"send"}'::jsonb,
           timeout_milliseconds := 20000
         )
         where exists (

@@ -82,6 +82,11 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     setTargetWeight(profile.target_weight_kg != null ? String(profile.target_weight_kg) : '');
     setRemWorkout(profile.reminder_workout_time ? profile.reminder_workout_time.slice(0, 5) : '');
     setRemWeigh(profile.reminder_weigh_time ? profile.reminder_weigh_time.slice(0, 5) : '');
+    setKcal(String(profile.kcal_goal ?? 2200));
+    setFat(String(profile.fat_goal ?? 70));
+    setRest(String(profile.rest_seconds ?? 90));
+    setProteinPerKg(String(profile.protein_per_kg ?? 2));
+    setCarbsPerKg(String(profile.carbs_per_kg ?? 3));
   }, [profile?.updated_at]);
 
   useEffect(() => {

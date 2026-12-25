@@ -355,24 +355,36 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
       if (aiLabelBarcode && parsedItems.length > 0) {
         const first = parsedItems[0];
         const factor = first.grams > 0 ? 100 / first.grams : 1;
-        const { data: savedFood, error: fErr } = await supabase
+        const labelPayload = {
+          user_id: user.id,
+          name: first.name,
+          barcode: aiLabelBarcode,
+          kcal_per_100: round1(first.kcal * factor),
+          protein_per_100: round1(first.protein * factor),
+          fat_per_100: round1(first.fat * factor),
+          carbs_per_100: round1(first.carbs * factor),
+          source: 'ai_label',
+          last_used_at: new Date().toISOString(),
+        };
+
+        // Уникальность по barcode — частичный индекс (where barcode is not null),
+        // поэтому upsert по (user_id, barcode) не работает: ищем запись, затем update или insert.
+        const { data: existingFood } = await supabase
           .from('foods')
-          .upsert(
-            {
-              user_id: user.id,
-              name: first.name,
-              barcode: aiLabelBarcode,
-              kcal_per_100: round1(first.kcal * factor),
-              protein_per_100: round1(first.protein * factor),
-              fat_per_100: round1(first.fat * factor),
-              carbs_per_100: round1(first.carbs * factor),
-              source: 'ai_label',
-              last_used_at: new Date().toISOString(),
-            },
-            { onConflict: 'user_id,barcode' },
-          )
-          .select('*')
-          .single();
+          .select('id')
+          .eq('user_id', user.id)
+          .eq('barcode', aiLabelBarcode)
+          .maybeSingle();
+
+        const { data: savedFood, error: fErr } = existingFood
+          ? await supabase
+              .from('foods')
+              .update(labelPayload)
+              .eq('id', existingFood.id)
+              .eq('user_id', user.id)
+              .select('*')
+              .single()
+          : await supabase.from('foods').insert(labelPayload).select('*').single();
 
         if (fErr || !savedFood) {
           showToast('Не удалось сохранить продукт', 'error');

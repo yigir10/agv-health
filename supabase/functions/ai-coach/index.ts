@@ -48,6 +48,7 @@ interface ProfileRow {
   height_cm: number | null;
   goal: string | null;
   target_weight_kg: number | null;
+  timezone?: string | null;
 }
 
 interface WeightRow {
@@ -617,6 +618,34 @@ function buildContext(input: {
   return lines.join('\n');
 }
 
+function getLocalToday(timeZone: string | null | undefined): string {
+  const formatIn = (tz: string): string => {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+    return `${get('year')}-${get('month')}-${get('day')}`;
+  };
+  const zone = (timeZone ?? '').trim();
+  if (zone) {
+    try {
+      return formatIn(zone);
+    } catch {
+      // некорректный часовой пояс — используем UTC
+    }
+  }
+  return formatIn('UTC');
+}
+
+function addDaysISO(iso: string, delta: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + delta));
+  return dt.toISOString().slice(0, 10);
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -718,13 +747,19 @@ Deno.serve(async (req) => {
       throw new Error(`Не удалось сохранить сообщение: ${userMsgErr.message}`);
     }
 
-    const today = new Date().toISOString().slice(0, 10);
-    const monthAgo = new Date(Date.now() - 29 * 86_400_000).toISOString().slice(0, 10);
-    const threeDaysAgo = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+    const profileRes = await adminClient
+      .from('profiles')
+      .select('*')
+      .eq('user_id', userData.user.id)
+      .maybeSingle();
+    const profileRow = (profileRes.data as ProfileRow | null) ?? null;
 
-    const [profileRes, weightsRes, foodsRes, workoutsRes, exercisesRes, templatesRes, itemsRes, scheduleRes, historyRes, memoriesRes] =
+    const today = getLocalToday(profileRow?.timezone);
+    const monthAgo = addDaysISO(today, -29);
+    const threeDaysAgo = addDaysISO(today, -2);
+
+    const [weightsRes, foodsRes, workoutsRes, exercisesRes, templatesRes, itemsRes, scheduleRes, historyRes, memoriesRes] =
       await Promise.all([
-        adminClient.from('profiles').select('*').eq('user_id', userData.user.id).maybeSingle(),
         adminClient
           .from('weight_logs')
           .select('log_date, weight_kg')
@@ -797,7 +832,7 @@ Deno.serve(async (req) => {
     const contextText = buildContext({
       today,
       threeDaysAgo,
-      profile: (profileRes.data as ProfileRow | null) ?? null,
+      profile: profileRow,
       weights: (weightsRes.data ?? []) as WeightRow[],
       foods: (foodsRes.data ?? []) as FoodRow[],
       workouts,

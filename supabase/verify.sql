@@ -39,10 +39,10 @@ with checks(ord, obj, ok) as (
     (32, 'profiles.reminder_weigh_last_sent', exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'profiles' and c.column_name = 'reminder_weigh_last_sent')),
 
     -- Колонки ai_settings / coach_messages / workout_schedule
-    (30, 'ai_settings.model',            exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'ai_settings' and c.column_name = 'model')),
-    (31, 'coach_messages.tokens',        exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'coach_messages' and c.column_name = 'tokens')),
-    (32, 'workout_schedule.template_id', exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'workout_schedule' and c.column_name = 'template_id')),
-    (33, 'workout_schedule.weekday',     exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'workout_schedule' and c.column_name = 'weekday')),
+    (34, 'ai_settings.model',            exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'ai_settings' and c.column_name = 'model')),
+    (35, 'coach_messages.tokens',        exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'coach_messages' and c.column_name = 'tokens')),
+    (36, 'workout_schedule.template_id', exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'workout_schedule' and c.column_name = 'template_id')),
+    (37, 'workout_schedule.weekday',     exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'workout_schedule' and c.column_name = 'weekday')),
 
     -- Функции
     (40, 'Функция handle_new_user',               exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'handle_new_user')),

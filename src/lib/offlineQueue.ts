@@ -108,6 +108,14 @@ export function getQueuedWeight(userId: string, logDate: string): QueuedWeight |
   );
 }
 
+export function removeQueuedWeight(userId: string, logDate: string): void {
+  const queue = readJson<QueuedWeight[]>(WEIGHT_QUEUE_KEY, []);
+  writeJson(
+    WEIGHT_QUEUE_KEY,
+    queue.filter((w) => !(w.user_id === userId && w.log_date === logDate)),
+  );
+}
+
 export function getQueuedFoods(userId?: string, logDate?: string): QueuedFood[] {
   const queue = readJson<QueuedFood[]>(FOOD_QUEUE_KEY, []);
   return queue.filter(

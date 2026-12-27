@@ -385,103 +385,131 @@ export function GymPage() {
     );
   }
 
+  const todaySets = todayTemplate
+    ? todayTemplate.items.reduce((s, it) => s + Number(it.target_sets || 0), 0)
+    : 0;
+
   return (
     <div className="max-w-lg mx-auto px-4 pt-4 pb-nav-safe pt-safe space-y-4 page-enter">
-      <header className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Зал</h1>
-        <button
-          type="button"
-          className="btn-secondary min-h-[44px] px-3 text-sm"
-          onClick={openNewTemplate}
-        >
-          <Plus className="w-4 h-4" /> Шаблон
+      <header className="flex items-center justify-between gap-3">
+        <h1 className="text-[30px] font-bold leading-tight">Зал</h1>
+        <button type="button" className="btn-secondary px-3.5" onClick={openNewTemplate}>
+          <Plus className="w-[18px] h-[18px]" strokeWidth={2.4} /> Шаблон
         </button>
       </header>
 
       <SyncBanner />
 
       {todayTemplate && (
-        <div className="card flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <CalendarDays className="w-5 h-5 text-accent shrink-0" />
-            <div className="min-w-0">
-              <p className="text-xs text-muted">Сегодня по плану</p>
-              <p className="font-semibold text-sm truncate">{todayTemplate.name}</p>
-            </div>
+        <section
+          className="card !p-5"
+          style={{ backgroundImage: 'linear-gradient(135deg, var(--accent-soft), transparent 62%)' }}
+        >
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">
+            <CalendarDays className="w-3.5 h-3.5 text-accent" strokeWidth={2.2} />
+            Сегодня по плану
           </div>
+          <h2 className="mt-2 text-[26px] font-bold leading-tight">{todayTemplate.name}</h2>
+          <p className="mt-1 text-[13px] text-muted tabular-nums">
+            {todayTemplate.items.length}{' '}
+            {todayTemplate.items.length === 1 ? 'упражнение' : 'упражнений'} · {todaySets}{' '}
+            {todaySets === 1 ? 'подход' : 'подходов'}
+          </p>
           <button
             type="button"
-            className="btn-primary min-h-[44px] px-3 text-sm shrink-0"
+            className="btn-primary w-full mt-4"
             onClick={() => startTemplate(todayTemplate)}
           >
-            <Play className="w-4 h-4" fill="currentColor" />
-            Начать
+            <Play className="w-[18px] h-[18px]" fill="currentColor" />
+            Начать тренировку
           </button>
-        </div>
+        </section>
       )}
 
-      <button type="button" className="btn-primary w-full" onClick={startEmpty}>
-        <Play className="w-4 h-4" fill="currentColor" />
+      <button type="button" className="btn-secondary w-full" onClick={startEmpty}>
+        <Play className="w-[18px] h-[18px]" fill="currentColor" />
         Пустая тренировка
       </button>
 
-      <section className="space-y-3">
-        <h2 className="text-sm font-medium text-muted">Мои шаблоны</h2>
+      <section className="space-y-2.5">
+        <h2 className="section-title px-0.5">Мои шаблоны</h2>
         {templates.length === 0 ? (
-          <div className="card text-sm text-muted text-center py-6">
-            Создай свой первый шаблон (например, «Фулбоди А»), чтобы запускать тренировку в одно нажатие.
+          <div className="card text-sm text-muted text-center py-6 leading-relaxed">
+            Создай свой первый шаблон (например, «Фулбоди А»), чтобы запускать тренировку в одно
+            нажатие.
           </div>
         ) : (
-          templates.map((tpl) => (
-            <div key={tpl.id} className="card space-y-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="font-semibold text-base">{tpl.name}</h3>
-                  <p className="text-xs text-muted mt-1">
-                    {tpl.items
-                      .map(
-                        (it) =>
-                          `${exerciseName(it.exercise_id)} ${it.target_sets}×${it.target_reps}`,
-                      )
-                      .join(' · ')}
-                  </p>
+          templates.map((tpl) => {
+            const sets = tpl.items.reduce((s, it) => s + Number(it.target_sets || 0), 0);
+            const shown = tpl.items.slice(0, 4);
+            return (
+              <div key={tpl.id} className="card space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="font-semibold text-[17px] leading-snug truncate">{tpl.name}</h3>
+                    <p className="text-xs text-muted mt-0.5 tabular-nums">
+                      {tpl.items.length} упр. · {sets} подходов
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-0.5 shrink-0 -mr-2 -mt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openEditTemplate(tpl)}
+                      className="w-11 h-11 rounded-xl text-muted flex items-center justify-center"
+                      aria-label="Изменить шаблон"
+                    >
+                      <Pencil className="w-[17px] h-[17px]" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void deleteTemplate(tpl.id)}
+                      className="w-11 h-11 rounded-xl text-muted flex items-center justify-center"
+                      aria-label="Удалить шаблон"
+                    >
+                      <Trash2 className="w-[17px] h-[17px]" />
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => openEditTemplate(tpl)}
-                    className="w-11 h-11 rounded-lg text-muted flex items-center justify-center"
-                    aria-label="Изменить шаблон"
-                  >
-                    <Pencil className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void deleteTemplate(tpl.id)}
-                    className="w-11 h-11 rounded-lg text-muted flex items-center justify-center"
-                    aria-label="Удалить шаблон"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
+
+                {shown.length > 0 && (
+                  <ul className="space-y-1.5 rounded-2xl bg-surface-2 border border-border px-3.5 py-3">
+                    {shown.map((it) => (
+                      <li
+                        key={it.id}
+                        className="flex items-center justify-between gap-3 text-[13px] leading-snug"
+                      >
+                        <span className="text-text-soft truncate">{exerciseName(it.exercise_id)}</span>
+                        <span className="text-muted tabular-nums shrink-0">
+                          {it.target_sets}×{it.target_reps}
+                        </span>
+                      </li>
+                    ))}
+                    {tpl.items.length > shown.length && (
+                      <li className="text-xs text-faint">
+                        и ещё {tpl.items.length - shown.length}
+                      </li>
+                    )}
+                  </ul>
+                )}
+
+                <button
+                  type="button"
+                  className="btn-primary w-full"
+                  onClick={() => startTemplate(tpl)}
+                >
+                  <Play className="w-[18px] h-[18px]" fill="currentColor" />
+                  Начать
+                </button>
               </div>
-              <button
-                type="button"
-                className="btn-secondary w-full"
-                onClick={() => startTemplate(tpl)}
-              >
-                <Play className="w-4 h-4" fill="currentColor" />
-                Начать
-              </button>
-            </div>
-          ))
+            );
+          })
         )}
       </section>
 
       <section className="space-y-2.5">
-        <h2 className="text-sm font-medium text-muted">Расписание по дням</h2>
-        <div className="card space-y-3">
-          <div className="grid grid-cols-7 gap-1.5">
+        <h2 className="section-title px-0.5">Расписание по дням</h2>
+        <div className="card space-y-3.5">
+          <div className="-mx-2 grid grid-cols-7 gap-1">
             {[1, 2, 3, 4, 5, 6, 7].map((wd) => {
               const active = selectedDay === wd;
               const hasPlan = Boolean(scheduleMap.get(wd));
@@ -491,7 +519,7 @@ export function GymPage() {
                   type="button"
                   onClick={() => setSelectedDay(wd)}
                   aria-pressed={active}
-                  className={`min-h-[44px] rounded-xl border text-xs font-medium flex flex-col items-center justify-center gap-1 ${
+                  className={`min-h-[48px] rounded-xl border text-xs font-medium flex flex-col items-center justify-center gap-1.5 ${
                     active
                       ? 'border-accent bg-accent-soft text-text'
                       : 'border-border bg-surface-2 text-muted'
@@ -499,22 +527,22 @@ export function GymPage() {
                 >
                   <span>{WEEKDAY_SHORT[wd]}</span>
                   <span
-                    className={`w-1.5 h-1.5 rounded-full ${hasPlan ? 'bg-accent' : 'bg-transparent'}`}
+                    className={`w-1.5 h-1.5 rounded-full ${hasPlan ? 'bg-accent' : 'bg-surface-3'}`}
                   />
                 </button>
               );
             })}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <span
-              className={`text-sm w-8 shrink-0 ${
-                selectedDay === todayWeekday ? 'text-accent font-semibold' : 'text-muted'
+              className={`text-[13px] font-semibold w-8 shrink-0 ${
+                selectedDay === todayWeekday ? 'text-accent' : 'text-muted'
               }`}
             >
               {WEEKDAY_SHORT[selectedDay]}
             </span>
             <select
-              className="field flex-1"
+              className="field flex-1 min-w-0"
               value={scheduleMap.get(selectedDay) ?? ''}
               disabled={savingScheduleDay !== null}
               onChange={(e) => void saveScheduleDay(selectedDay, e.target.value)}
@@ -532,13 +560,13 @@ export function GymPage() {
       </section>
 
       <section className="space-y-2.5">
-        <h2 className="text-sm font-medium text-muted">Последние тренировки</h2>
+        <h2 className="section-title px-0.5">Последние тренировки</h2>
         {history.length === 0 ? (
-          <p className="text-sm text-muted">Пока нет завершённых тренировок.</p>
+          <p className="text-sm text-muted px-0.5">Пока нет завершённых тренировок.</p>
         ) : (
-          <div className="space-y-2">
+          <div className="card !p-0 divide-y divide-border overflow-hidden">
             {history.map((w) => (
-              <div key={w.id} className="card py-3 flex items-center justify-between gap-2">
+              <div key={w.id} className="flex items-center justify-between gap-2 pl-4 pr-2 py-2">
                 <div className="min-w-0">
                   <span className="font-medium text-sm block truncate">{w.name}</span>
                   <span className="text-xs text-muted tabular-nums">
@@ -547,7 +575,7 @@ export function GymPage() {
                 </div>
                 <button
                   type="button"
-                  className="btn-secondary min-h-[44px] px-3 text-sm shrink-0"
+                  className="btn-ghost shrink-0 px-2.5"
                   onClick={() => void repeatWorkout(w)}
                 >
                   <Repeat className="w-4 h-4" />
@@ -561,71 +589,82 @@ export function GymPage() {
 
       {showTemplateModal && (
         <div className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center">
-          <div className="sheet-panel w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[88vh] flex flex-col pb-safe">
+          <div className="sheet-panel w-full max-w-lg max-h-[90vh] flex flex-col pb-safe">
             <div className="sheet-handle" />
-            <div className="flex items-center justify-between p-4 border-b border-border">
-              <h2 className="font-semibold">
+            <div className="flex items-center justify-between pl-5 pr-4 pt-4 pb-3">
+              <h2 className="text-xl font-bold">
                 {editingTemplateId ? 'Изменить шаблон' : 'Новый шаблон'}
               </h2>
               <button
                 type="button"
-                className="w-11 h-11 rounded-lg bg-surface-2 flex items-center justify-center text-muted"
                 onClick={closeTemplateModal}
+                className="icon-btn-soft"
+                aria-label="Закрыть"
               >
-                <X className="w-4 h-4" />
+                <X className="w-[18px] h-[18px]" />
               </button>
             </div>
 
-            <div className="p-4 space-y-4 overflow-y-auto">
-              <input
-                className="field"
-                placeholder="Название (например, День А — Верх)"
-                value={tplName}
-                onChange={(e) => setTplName(e.target.value)}
-              />
+            <div className="px-5 pb-5 space-y-4 overflow-y-auto">
+              <label className="block space-y-1.5">
+                <span className="text-xs font-semibold text-muted">Название</span>
+                <input
+                  className="field"
+                  placeholder="Например, День А — Верх"
+                  value={tplName}
+                  onChange={(e) => setTplName(e.target.value)}
+                />
+              </label>
 
               {tplItems.length > 0 && (
                 <div className="space-y-2">
                   {tplItems.map((it, idx) => (
                     <div
                       key={`${it.exerciseId}-${idx}`}
-                      className="flex items-center justify-between gap-2 bg-surface-2 border border-border rounded-xl p-3"
+                      className="bg-surface-2 border border-border rounded-2xl p-3 space-y-2.5"
                     >
-                      <span className="text-sm font-medium flex-1 truncate">
-                        {exerciseName(it.exerciseId)}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs text-muted">подх.</span>
-                        <input
-                          className="field min-h-[44px] w-14 px-1 text-center tabular-nums"
-                          inputMode="numeric"
-                          value={String(it.sets)}
-                          onChange={(e) => {
-                            const val = Math.max(1, Math.min(20, Number(e.target.value) || 1));
-                            setTplItems((prev) =>
-                              prev.map((x, i) => (i === idx ? { ...x, sets: val } : x)),
-                            );
-                          }}
-                        />
-                        <span className="text-xs text-muted">повт.</span>
-                        <input
-                          className="field min-h-[44px] w-14 px-1 text-center tabular-nums"
-                          inputMode="numeric"
-                          value={String(it.reps)}
-                          onChange={(e) => {
-                            const val = Math.max(1, Math.min(100, Number(e.target.value) || 1));
-                            setTplItems((prev) =>
-                              prev.map((x, i) => (i === idx ? { ...x, reps: val } : x)),
-                            );
-                          }}
-                        />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold flex-1 truncate">
+                          {exerciseName(it.exerciseId)}
+                        </span>
                         <button
                           type="button"
-                          className="w-11 h-11 rounded-lg text-muted flex items-center justify-center"
+                          className="w-11 h-11 -mr-1.5 -mt-1.5 rounded-xl text-muted flex items-center justify-center"
                           onClick={() => setTplItems((prev) => prev.filter((_, i) => i !== idx))}
+                          aria-label="Убрать упражнение"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="flex items-center gap-2 flex-1 min-w-0">
+                          <span className="text-xs text-muted shrink-0">Подходы</span>
+                          <input
+                            className="field min-h-[44px] px-2 text-center tabular-nums"
+                            inputMode="numeric"
+                            value={String(it.sets)}
+                            onChange={(e) => {
+                              const val = Math.max(1, Math.min(20, Number(e.target.value) || 1));
+                              setTplItems((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, sets: val } : x)),
+                              );
+                            }}
+                          />
+                        </label>
+                        <label className="flex items-center gap-2 flex-1 min-w-0">
+                          <span className="text-xs text-muted shrink-0">Повторы</span>
+                          <input
+                            className="field min-h-[44px] px-2 text-center tabular-nums"
+                            inputMode="numeric"
+                            value={String(it.reps)}
+                            onChange={(e) => {
+                              const val = Math.max(1, Math.min(100, Number(e.target.value) || 1));
+                              setTplItems((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, reps: val } : x)),
+                              );
+                            }}
+                          />
+                        </label>
                       </div>
                     </div>
                   ))}
@@ -633,19 +672,21 @@ export function GymPage() {
               )}
 
               <div className="space-y-2">
-                <p className="text-xs text-muted">Нажми на упражнение, чтобы добавить:</p>
-                <div className="max-h-52 overflow-y-auto space-y-1.5">
+                <p className="text-xs font-semibold text-muted">
+                  Нажми на упражнение, чтобы добавить
+                </p>
+                <div className="max-h-52 overflow-y-auto space-y-1.5 rounded-2xl bg-surface-2 border border-border p-1.5">
                   {exercises.map((ex) => (
                     <button
                       key={ex.id}
                       type="button"
-                      className="w-full text-left bg-surface-2 border border-border rounded-xl px-3.5 py-2.5 flex items-center justify-between text-sm"
+                      className="w-full text-left rounded-xl px-3 py-2.5 min-h-[44px] flex items-center justify-between gap-2 text-sm hover:bg-surface-3 transition-colors"
                       onClick={() =>
                         setTplItems((prev) => [...prev, { exerciseId: ex.id, sets: 3, reps: 10 }])
                       }
                     >
-                      <span>{ex.name}</span>
-                      <span className="text-xs text-muted">{ex.muscle_group}</span>
+                      <span className="truncate">{ex.name}</span>
+                      <span className="text-xs text-muted shrink-0">{ex.muscle_group}</span>
                     </button>
                   ))}
                 </div>

@@ -1,3 +1,4 @@
+import { CircleAlert, CircleCheck, Info } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 export function Toast() {
@@ -6,18 +7,27 @@ export function Toast() {
 
   const tone =
     toast.tone === 'error'
-      ? { border: 'border-danger', dot: 'bg-danger' }
+      ? { icon: CircleAlert, color: 'text-danger', border: 'rgba(255, 93, 93, 0.38)' }
       : toast.tone === 'ok'
-        ? { border: 'border-ok', dot: 'bg-ok' }
-        : { border: 'border-border', dot: 'bg-accent' };
+        ? { icon: CircleCheck, color: 'text-ok', border: 'rgba(61, 220, 132, 0.38)' }
+        : { icon: Info, color: 'text-accent', border: 'var(--border-strong)' };
+  const Icon = tone.icon;
 
   return (
-    <div className="fixed top-4 inset-x-4 z-[60] flex justify-center pointer-events-none pt-safe">
+    <div className="fixed top-0 inset-x-0 z-[60] flex justify-center pointer-events-none px-4 pt-safe">
       <div
-        className={`toast-pop max-w-md bg-surface-2 border ${tone.border} rounded-2xl px-4 py-3 text-sm font-medium shadow-2xl shadow-black/50 flex items-center gap-2.5`}
+        role="status"
+        className={`toast-pop max-w-md w-full sm:w-auto border rounded-2xl pl-3.5 pr-4 py-3 text-sm font-medium flex items-center gap-2.5 ${tone.color}`}
+        style={{
+          background: 'rgba(26, 28, 32, 0.95)',
+          borderColor: tone.border,
+          boxShadow: 'var(--shadow-float)',
+          backdropFilter: 'blur(20px)',
+          WebkitBackdropFilter: 'blur(20px)',
+        }}
       >
-        <span className={`w-2 h-2 rounded-full shrink-0 ${tone.dot}`} />
-        {toast.message}
+        <Icon className="w-[18px] h-[18px] shrink-0" strokeWidth={2.2} />
+        <span className="min-w-0 text-text">{toast.message}</span>
       </div>
     </div>
   );

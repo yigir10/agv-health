@@ -1,4 +1,4 @@
-import { CalendarDays, Check, Dumbbell, Play, Plus, Scale, Settings } from 'lucide-react';
+import { CalendarDays, Check, ChevronRight, Dumbbell, Play, Plus, Scale, Settings } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
@@ -331,117 +331,154 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
     return 'text-accent';
   };
 
+  const fullDate = new Date(`${today}T12:00:00`).toLocaleDateString('ru-RU', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  });
+  const macros = [
+    { label: 'Белки', val: foodTotals.protein, goal: pGoal, color: 'var(--protein)', bar: 'bg-protein' },
+    { label: 'Жиры', val: foodTotals.fat, goal: fGoal, color: 'var(--fat)', bar: 'bg-fat' },
+    { label: 'Углеводы', val: foodTotals.carbs, goal: cGoal, color: 'var(--carbs)', bar: 'bg-carbs' },
+  ];
+
   return (
     <div className="max-w-lg mx-auto px-4 pt-4 pb-nav-safe pt-safe space-y-4 page-enter">
-      <header className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">{formatRuDate(today)}</h1>
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="w-11 h-11 rounded-xl bg-surface border border-border flex items-center justify-center text-muted"
-          aria-label="Настройки"
-        >
+      <header className="flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-muted first-letter:uppercase">
+            {fullDate}
+          </p>
+          <h1 className="text-[30px] font-bold leading-tight mt-1">{formatRuDate(today)}</h1>
+        </div>
+        <button type="button" onClick={onOpenSettings} className="icon-btn" aria-label="Настройки">
           <Settings className="w-5 h-5" />
         </button>
       </header>
 
       <SyncBanner />
 
-      {/* Питание */}
-      <div className="card space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="text-xs text-muted mb-1">Питание</p>
-            <div className="text-3xl font-bold tabular-nums">
-              {Math.round(foodTotals.kcal)}
-              <span className="text-base font-normal text-muted"> / {kcalGoal} ккал</span>
-            </div>
-            <div className="text-xs text-muted mt-1">
-              {kcalLeft >= 0 ? 'Осталось' : 'Превышение'}:{' '}
-              <span className={`font-semibold ${kcalLeft < 0 ? 'text-danger' : 'text-accent'}`}>
-                {Math.abs(kcalLeft)} ккал
-              </span>
-            </div>
-          </div>
-          <div className="relative w-16 h-16 shrink-0">
-            <svg viewBox="0 0 36 36" className="w-16 h-16 -rotate-90" aria-hidden="true">
-              <circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--surface-2)" strokeWidth="4" />
+      {/* Питание — главный прибор дня */}
+      <section className="card space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="section-title">Питание</h2>
+          <button
+            type="button"
+            onClick={() => onNavigate('food')}
+            className="-mr-1 -mt-1 min-h-[44px] px-2 inline-flex items-center gap-0.5 text-[13px] font-semibold text-accent"
+          >
+            Дневник
+            <ChevronRight className="w-4 h-4" strokeWidth={2.4} />
+          </button>
+        </div>
+
+        <div className="flex flex-col items-center -mt-1">
+          <div className="relative w-[180px] h-[180px]" role="img" aria-label={`Съедено ${Math.round(foodTotals.kcal)} из ${kcalGoal} ккал`}>
+            <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90" aria-hidden="true">
+              <circle cx="60" cy="60" r="52" fill="none" stroke="var(--surface-3)" strokeWidth="9" />
               <circle
-                cx="18"
-                cy="18"
-                r="15.5"
+                cx="60"
+                cy="60"
+                r="52"
                 fill="none"
                 stroke={kcalLeft < 0 ? 'var(--danger)' : 'var(--accent)'}
-                strokeWidth="4"
+                strokeWidth="9"
                 strokeLinecap="round"
                 pathLength={100}
                 strokeDasharray={`${kcalPct} ${100 - kcalPct}`}
-                style={{ transition: 'stroke-dasharray 0.55s cubic-bezier(0.22, 1, 0.36, 1)' }}
+                style={{
+                  transition: 'stroke-dasharray 0.6s cubic-bezier(0.22, 1, 0.36, 1)',
+                }}
               />
             </svg>
-            <span className="absolute inset-0 flex items-center justify-center text-xs font-semibold tabular-nums">
-              {kcalPct}%
-            </span>
+            <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-muted">
+                {kcalLeft >= 0 ? 'Осталось' : 'Сверх плана'}
+              </span>
+              <span
+                className={`text-[42px] font-bold leading-none tabular-nums mt-1 ${
+                  kcalLeft < 0 ? 'text-danger' : 'text-text'
+                }`}
+              >
+                {Math.abs(kcalLeft)}
+              </span>
+              <span className="text-xs text-muted mt-1">ккал</span>
+            </div>
           </div>
+          <p className="mt-3 text-[13px] text-muted tabular-nums">
+            Съедено{' '}
+            <span className="font-semibold text-text">{Math.round(foodTotals.kcal)}</span> из{' '}
+            {kcalGoal} ккал · {kcalPct}%
+          </p>
         </div>
 
-        <div className="grid grid-cols-3 gap-3 tabular-nums">
-          {[
-            { label: 'Белки', val: foodTotals.protein, goal: pGoal, color: 'bg-protein' },
-            { label: 'Жиры', val: foodTotals.fat, goal: fGoal, color: 'bg-fat' },
-            { label: 'Углеводы', val: foodTotals.carbs, goal: cGoal, color: 'bg-carbs' },
-          ].map((m) => {
+        <div className="grid grid-cols-3 gap-2 tabular-nums">
+          {macros.map((m) => {
             const pct = Math.min(100, Math.round((m.val / Math.max(1, m.goal)) * 100));
             const left = Math.round(m.goal - m.val);
             return (
-              <div key={m.label} className="space-y-1.5">
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-muted">{m.label}</span>
-                  <span>
-                    {fmtNum(m.val)}/{m.goal}
+              <div
+                key={m.label}
+                className="rounded-2xl bg-surface-2 border border-border px-2.5 py-2.5 space-y-2 min-w-0"
+              >
+                <div className="flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: m.color }} />
+                  <span className="text-[11px] font-medium text-muted truncate">{m.label}</span>
+                </div>
+                <div className="flex items-baseline gap-1 min-w-0 whitespace-nowrap">
+                  <span className="text-[18px] font-bold leading-none">
+                    {m.val >= 100 ? Math.round(m.val) : fmtNum(m.val)}
                   </span>
+                  <span className="text-[10px] font-medium text-faint">/ {m.goal} г</span>
                 </div>
-                <div className="h-1.5 rounded-full bg-surface-2 overflow-hidden">
-                  <div className={`bar-fill h-full ${m.color}`} style={{ width: `${pct}%` }} />
+                <div className="h-1.5 rounded-full bg-surface-3 overflow-hidden">
+                  <div className={`bar-fill h-full ${m.bar}`} style={{ width: `${pct}%` }} />
                 </div>
-                <div className={`text-[10px] leading-tight ${left < 0 ? 'text-danger' : 'text-muted'}`}>
-                  {left >= 0 ? `ещё ${left} г` : `перебор ${Math.abs(left)} г`}
+                <div className={`text-[10px] leading-none ${left < 0 ? 'text-danger' : 'text-faint'}`}>
+                  {left >= 0 ? `ещё ${left} г` : `+${Math.abs(left)} г`}
                 </div>
               </div>
             );
           })}
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            className="btn-primary min-h-[44px] text-sm"
-            onClick={onAddFood}
-          >
-            <Plus className="w-4 h-4" />
-            Добавить еду
-          </button>
-          <button
-            type="button"
-            className="btn-secondary min-h-[44px] text-sm"
-            onClick={() => onNavigate('food')}
-          >
-            Дневник еды
-          </button>
-        </div>
-      </div>
+        <button type="button" className="btn-primary w-full" onClick={onAddFood}>
+          <Plus className="w-[18px] h-[18px]" strokeWidth={2.4} />
+          Добавить еду
+        </button>
+      </section>
 
       {/* Вес тела */}
-      <div className="card space-y-3">
+      <section className="card space-y-3.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-medium">
-            <Scale className="w-4 h-4 text-accent" />
-            <span>Вес тела</span>
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-accent-soft flex items-center justify-center text-accent">
+              <Scale className="w-[18px] h-[18px]" strokeWidth={2.2} />
+            </span>
+            <span className="text-[15px] font-semibold">Вес тела</span>
           </div>
           {todayWeight !== null && (
-            <span className="text-lg font-bold tabular-nums">{fmtNum(todayWeight)} кг</span>
+            <span className="text-[22px] font-bold tabular-nums leading-none">
+              {fmtNum(todayWeight)}
+              <span className="text-xs font-medium text-muted ml-1">кг</span>
+            </span>
           )}
         </div>
+
+        {(weekDelta !== null || (showWeightDate || weightDate !== today)) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {weekDelta !== null && (
+              <span className="pill bg-surface-2 border border-border text-muted">
+                Тренд за неделю
+                <span className={`font-semibold ${trendTone(weekDelta)}`}>
+                  {weekDelta < -0.05 ? '↓' : weekDelta > 0.05 ? '↑' : '→'}{' '}
+                  {fmtNum(Math.abs(weekDelta))} кг
+                </span>
+              </span>
+            )}
+          </div>
+        )}
+
         {(showWeightDate || weightDate !== today) && (
           <div className="flex items-center gap-2">
             <input
@@ -455,7 +492,7 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
             {weightDate !== today && (
               <button
                 type="button"
-                className="shrink-0 min-h-[44px] px-3 text-xs font-medium text-accent"
+                className="btn-secondary shrink-0 px-3"
                 onClick={() => {
                   setWeightDate(today);
                   setShowWeightDate(false);
@@ -466,17 +503,10 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
             )}
           </div>
         )}
-        {weekDelta !== null && (
-          <p className="text-xs text-muted">
-            Тренд за неделю:{' '}
-            <span className={`font-medium tabular-nums ${trendTone(weekDelta)}`}>
-              {weekDelta < -0.05 ? '↓' : weekDelta > 0.05 ? '↑' : '→'} {fmtNum(Math.abs(weekDelta))} кг
-            </span>
-          </p>
-        )}
+
         <div className="flex gap-2">
           <input
-            className="field tabular-nums"
+            className="field flex-1 min-w-0 tabular-nums"
             inputMode="decimal"
             placeholder="Например, 78.4"
             value={weightInput}
@@ -485,7 +515,7 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
           />
           <button
             type="button"
-            className="btn-primary shrink-0 px-5"
+            className="btn-secondary shrink-0 px-4"
             disabled={savingWeight || !weightInput.trim()}
             onClick={() => void saveWeight()}
           >
@@ -496,33 +526,36 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
           <button
             type="button"
             onClick={() => setShowWeightDate((v) => !v)}
-            className="min-h-[44px] flex items-center gap-1.5 text-xs font-medium text-muted"
+            className="min-h-[44px] -mb-2 flex items-center gap-1.5 text-xs font-medium text-muted"
           >
             <CalendarDays className="w-4 h-4" />
             {showWeightDate ? 'Скрыть выбор даты' : 'Записать вес за другую дату'}
           </button>
         )}
-      </div>
+      </section>
 
       {/* Тренировка */}
-      <div className="card space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-sm font-medium">
-            <Dumbbell className="w-4 h-4 text-accent" />
-            <span>Тренировка</span>
+      <section className="card space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-accent-soft flex items-center justify-center text-accent">
+              <Dumbbell className="w-[18px] h-[18px]" strokeWidth={2.2} />
+            </span>
+            <span className="text-[15px] font-semibold">Тренировка</span>
           </div>
           {activeDraftName ? (
-            <span className="flex items-center gap-1 text-xs font-medium text-accent">
-              <Play className="w-4 h-4" /> Идёт тренировка
+            <span className="pill bg-accent-soft text-accent">
+              <Play className="w-3 h-3 fill-current" /> Идёт
             </span>
           ) : (
             workoutDoneToday && (
-              <span className="flex items-center gap-1 text-xs font-medium text-ok">
-                <Check className="w-4 h-4" /> Выполнена
+              <span className="pill" style={{ background: 'rgba(61, 220, 132, 0.12)', color: 'var(--ok)' }}>
+                <Check className="w-3 h-3" strokeWidth={3} /> Выполнена
               </span>
             )
           )}
         </div>
+
         <div className="grid grid-cols-7 gap-1.5">
           {[1, 2, 3, 4, 5, 6, 7].map((wd) => {
             const dayIso = addDaysISO(weekStart, wd - 1);
@@ -532,7 +565,7 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
             return (
               <div
                 key={wd}
-                className={`rounded-lg border py-1.5 flex flex-col items-center gap-1 ${
+                className={`rounded-xl border py-2 flex flex-col items-center gap-1.5 ${
                   isToday ? 'border-accent' : 'border-border'
                 } ${done ? 'bg-accent-soft' : 'bg-surface-2'}`}
                 aria-label={`${WEEKDAY_LABELS[wd]}: ${
@@ -555,29 +588,28 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
             );
           })}
         </div>
-        {!activeDraftName && plannedName && (
-          <p className="text-sm text-muted">
-            По плану на {WEEKDAY_LABELS[getWeekdayISO(today)].toLowerCase()}:{' '}
-            <span className="text-accent font-medium">{plannedName}</span>
-          </p>
-        )}
-        {activeDraftName && (
+
+        {activeDraftName ? (
           <p className="text-sm text-muted">
             Активная тренировка: <span className="text-accent font-medium">{activeDraftName}</span>
           </p>
+        ) : (
+          plannedName && (
+            <p className="text-sm text-muted">
+              По плану на {WEEKDAY_LABELS[getWeekdayISO(today)].toLowerCase()}:{' '}
+              <span className="text-text font-semibold">{plannedName}</span>
+            </p>
+          )
         )}
-        <button
-          type="button"
-          className="btn-primary w-full"
-          onClick={() => onNavigate('gym')}
-        >
+
+        <button type="button" className="btn-primary w-full" onClick={() => onNavigate('gym')}>
           {activeDraftName
             ? 'Продолжить тренировку'
             : workoutDoneToday
               ? 'Открыть зал'
               : 'Начать тренировку'}
         </button>
-      </div>
+      </section>
     </div>
   );
 }

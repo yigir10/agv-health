@@ -302,29 +302,24 @@ export function ActiveWorkoutView({
   return (
     <div className="screen-enter fixed inset-0 z-50 bg-bg flex flex-col pt-safe">
       <header className="px-4 py-3 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={cancelWorkout}
-          className="w-11 h-11 rounded-xl bg-surface border border-border flex items-center justify-center text-muted"
-          aria-label="Отменить"
-        >
+        <button type="button" onClick={cancelWorkout} className="icon-btn" aria-label="Отменить">
           <X className="w-5 h-5" />
         </button>
-        <h1 className="font-semibold truncate flex-1 text-center">{draft.name}</h1>
+        <h1 className="font-bold text-[17px] truncate flex-1 text-center">{draft.name}</h1>
         <button
           type="button"
           disabled={finishing}
           onClick={() => void finishWorkout()}
-          className="min-h-[44px] px-4 rounded-xl bg-accent text-accent-fg text-sm font-semibold"
+          className="btn-primary min-h-[44px] px-5"
         >
           {finishing ? '...' : 'Готово'}
         </button>
       </header>
 
-      <div className="px-4 pt-2 pb-2.5 space-y-1.5 border-b border-border">
-        <div className="flex justify-between text-[11px] text-muted tabular-nums">
+      <div className="px-5 pt-1 pb-3 space-y-2 border-b border-border">
+        <div className="flex justify-between text-xs text-muted tabular-nums">
           <span>Выполнено подходов</span>
-          <span>
+          <span className="font-semibold text-text-soft">
             {doneSets} / {totalSets}
           </span>
         </div>
@@ -338,19 +333,19 @@ export function ActiveWorkoutView({
           const exHints = hints[ex.exerciseId] ?? [];
           return (
             <div key={`${ex.exerciseId}-${exIdx}`} className="card space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="font-semibold text-base">{ex.name}</h2>
+              <div className="flex items-center justify-between gap-2 -mr-2 -mt-1">
+                <h2 className="font-semibold text-[17px] leading-snug">{ex.name}</h2>
                 <button
                   type="button"
                   onClick={() => removeExercise(exIdx)}
-                  className="w-11 h-11 rounded-lg text-muted flex items-center justify-center"
+                  className="w-11 h-11 rounded-xl text-muted flex items-center justify-center shrink-0"
                   aria-label="Убрать упражнение"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Trash2 className="w-[17px] h-[17px]" />
                 </button>
               </div>
 
-              <div className="grid grid-cols-[28px_1fr_72px_72px_48px] gap-2 text-[11px] text-muted px-1">
+              <div className="grid grid-cols-[44px_1fr_60px_60px_48px] gap-1.5 text-[11px] font-medium text-muted px-1">
                 <span>#</span>
                 <span>Прошлый раз</span>
                 <span className="text-center">кг</span>
@@ -364,7 +359,7 @@ export function ActiveWorkoutView({
                   return (
                     <div
                       key={set.id}
-                      className={`grid grid-cols-[28px_1fr_72px_72px_48px] gap-2 items-center rounded-xl p-1 transition-colors ${
+                      className={`grid grid-cols-[44px_1fr_60px_60px_48px] gap-1.5 items-center rounded-xl p-1 transition-colors ${
                         set.completed ? 'bg-accent-soft' : ''
                       }`}
                     >
@@ -433,11 +428,24 @@ export function ActiveWorkoutView({
       {/* Плавающий таймер отдыха */}
       {restEndsAt !== null && restLeft !== null && (
         <div className="fixed bottom-4 inset-x-4 z-50 max-w-lg mx-auto pb-safe">
-          <div className="bg-surface-2 border border-accent rounded-2xl px-4 pt-3 pb-2 space-y-2">
+          <div
+            className="rounded-[24px] px-4 pt-3 pb-3 space-y-2.5 border"
+            style={{
+              background: 'rgba(19, 20, 23, 0.94)',
+              borderColor: 'var(--accent)',
+              boxShadow: 'var(--shadow-float)',
+              backdropFilter: 'blur(20px)',
+              WebkitBackdropFilter: 'blur(20px)',
+            }}
+          >
             <div className="flex items-center justify-between gap-2">
               <div>
-                <div className="text-[11px] text-muted">Отдых</div>
-                <div className="text-xl font-bold tabular-nums">{formatTimer(restLeft)}</div>
+                <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">
+                  Отдых
+                </div>
+                <div className="text-[26px] leading-none font-bold tabular-nums mt-1">
+                  {formatTimer(restLeft)}
+                </div>
               </div>
               <div className="flex gap-2">
                 <button
@@ -472,7 +480,7 @@ export function ActiveWorkoutView({
                 </button>
               </div>
             </div>
-            <div className="h-1.5 rounded-full bg-surface overflow-hidden">
+            <div className="h-1.5 rounded-full bg-surface-3 overflow-hidden">
               <div className="bar-fill h-full bg-accent" style={{ width: `${restPct}%` }} />
             </div>
           </div>
@@ -482,35 +490,36 @@ export function ActiveWorkoutView({
       {/* Выбор упражнения */}
       {showPicker && (
         <div className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center">
-          <div className="sheet-panel w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[82vh] flex flex-col pb-safe">
+          <div className="sheet-panel w-full max-w-lg max-h-[84vh] flex flex-col pb-safe">
             <div className="sheet-handle" />
-            <div className="flex items-center justify-between p-4 border-b border-border">
-              <h2 className="font-semibold">Выбрать упражнение</h2>
+            <div className="flex items-center justify-between pl-5 pr-4 pt-4 pb-2">
+              <h2 className="text-xl font-bold">Выбрать упражнение</h2>
               <button
                 type="button"
-                className="w-11 h-11 rounded-lg bg-surface-2 flex items-center justify-center text-muted"
+                className="icon-btn-soft"
                 onClick={() => setShowPicker(false)}
+                aria-label="Закрыть"
               >
-                <X className="w-4 h-4" />
+                <X className="w-[18px] h-[18px]" />
               </button>
             </div>
-            <div className="p-4 space-y-3 overflow-y-auto">
+            <div className="px-5 pb-5 pt-2 space-y-3 overflow-y-auto">
               <input
                 className="field"
                 placeholder="Поиск упражнения"
                 value={pickerSearch}
                 onChange={(e) => setPickerSearch(e.target.value)}
               />
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 {filteredExercises.map((ex) => (
                   <button
                     key={ex.id}
                     type="button"
-                    className="w-full text-left bg-surface-2 border border-border rounded-xl p-3.5 flex items-center justify-between"
+                    className="w-full text-left bg-surface-2 border border-border rounded-2xl px-3.5 py-3 min-h-[48px] flex items-center justify-between gap-2"
                     onClick={() => addExercise(ex)}
                   >
-                    <span className="font-medium text-sm">{ex.name}</span>
-                    <span className="text-xs text-muted">{ex.muscle_group}</span>
+                    <span className="font-medium text-sm truncate">{ex.name}</span>
+                    <span className="text-xs text-muted shrink-0">{ex.muscle_group}</span>
                   </button>
                 ))}
               </div>

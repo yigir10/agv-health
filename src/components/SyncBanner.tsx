@@ -1,12 +1,16 @@
-import { WifiOff } from 'lucide-react';
+import { CloudUpload, WifiOff } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 export function SyncBanner() {
   const { isOnline, pendingSync } = useApp();
   if (isOnline && pendingSync === 0) return null;
   return (
-    <div className="bg-surface-2 border border-border rounded-2xl px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-muted">
-      <WifiOff className="w-4 h-4 shrink-0 text-accent" />
+    <div className="flex items-center gap-2.5 rounded-2xl border border-border bg-surface-2 px-3.5 py-2.5 text-[13px] text-text-soft">
+      {isOnline ? (
+        <CloudUpload className="w-4 h-4 shrink-0 text-accent" strokeWidth={2.2} />
+      ) : (
+        <WifiOff className="w-4 h-4 shrink-0 text-accent" strokeWidth={2.2} />
+      )}
       <span>
         {!isOnline
           ? 'Оффлайн-режим — записи отправятся при появлении сети.'

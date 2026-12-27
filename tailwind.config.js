@@ -7,9 +7,13 @@ export default {
         bg: 'var(--bg)',
         surface: 'var(--surface)',
         'surface-2': 'var(--surface-2)',
+        'surface-3': 'var(--surface-3)',
         border: 'var(--border)',
+        'border-strong': 'var(--border-strong)',
         text: 'var(--text)',
+        'text-soft': 'var(--text-soft)',
         muted: 'var(--muted)',
+        faint: 'var(--faint)',
         accent: 'var(--accent)',
         'accent-fg': 'var(--accent-fg)',
         'accent-soft': 'var(--accent-soft)',
@@ -21,7 +25,7 @@ export default {
       },
       fontFamily: {
         sans: [
-          'Inter',
+          '"Onest Variable"',
           '-apple-system',
           'BlinkMacSystemFont',
           '"SF Pro Text"',

@@ -562,31 +562,30 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
         if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
-      <div className="sheet-panel w-full max-w-lg bg-surface border-t border-border rounded-t-3xl max-h-[92vh] flex flex-col pb-safe">
+      <div className="sheet-panel w-full max-w-lg max-h-[92dvh] flex flex-col pb-safe">
         <div className="sheet-handle" />
-        <div className="flex items-center justify-between px-4 pt-4 pb-3 border-b border-border">
-          <h2 className="text-lg font-semibold">Добавить еду</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-11 h-11 rounded-xl bg-surface-2 flex items-center justify-center text-muted"
-            aria-label="Закрыть"
-          >
-            <X className="w-5 h-5" />
+        <div className="flex items-center justify-between pl-5 pr-4 pt-4 pb-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-accent">
+              Дневник питания
+            </p>
+            <h2 className="text-xl font-bold leading-tight mt-0.5">Добавить еду</h2>
+          </div>
+          <button type="button" onClick={onClose} className="icon-btn-soft" aria-label="Закрыть">
+            <X className="w-[18px] h-[18px]" />
           </button>
         </div>
 
-        <div className="overflow-y-auto p-4 space-y-4">
+        <div className="overflow-y-auto px-5 pb-5 pt-1 space-y-4">
           {/* Выбор приёма пищи */}
-          <div className="grid grid-cols-4 gap-1.5 bg-surface-2 p-1 rounded-xl">
+          <div className="segmented grid-cols-4" role="group" aria-label="Приём пищи">
             {MEAL_ORDER.map((m) => (
               <button
                 key={m}
                 type="button"
                 onClick={() => setMeal(m)}
-                className={`min-h-[44px] py-2 rounded-lg text-xs font-medium transition-colors ${
-                  meal === m ? 'bg-accent text-accent-fg' : 'text-muted'
-                }`}
+                aria-pressed={meal === m}
+                className={`segmented-item ${meal === m ? 'segmented-item-active' : ''}`}
               >
                 {MEAL_LABELS[m]}
               </button>
@@ -595,41 +594,51 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
 
           {selectedFood ? (
             <div className="space-y-4">
-              <div className="card space-y-2">
-                <p className="font-semibold">{selectedFood.name}</p>
-                <p className="text-xs text-muted tabular-nums">
+              <div className="card space-y-1.5">
+                <p className="text-[17px] font-semibold leading-snug">{selectedFood.name}</p>
+                <p className="text-xs text-muted tabular-nums leading-relaxed">
                   На 100 г: {fmtNum(selectedFood.kcal_per_100)} ккал · Б{' '}
                   {fmtNum(selectedFood.protein_per_100)} · Ж {fmtNum(selectedFood.fat_per_100)} · У{' '}
                   {fmtNum(selectedFood.carbs_per_100)}
                 </p>
               </div>
 
-              <div>
-                <label className="text-xs text-muted block mb-1.5">Сколько граммов?</label>
+              <label className="block space-y-1.5">
+                <span className="text-xs font-semibold text-muted">Сколько граммов?</span>
                 <input
                   className="field tabular-nums text-lg font-semibold"
                   inputMode="decimal"
                   value={gramsRaw}
                   onChange={(e) => setGramsRaw(e.target.value)}
                 />
-              </div>
+              </label>
 
               <div className="grid grid-cols-4 gap-2 text-center tabular-nums">
-                <div className="card p-2.5">
-                  <div className="text-[11px] text-muted">ккал</div>
-                  <div className="font-semibold">{fmtNum(selectedFood.kcal_per_100 * selectedFactor)}</div>
+                <div className="card !p-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+                    ккал
+                  </div>
+                  <div className="text-[17px] font-bold mt-1 leading-none">
+                    {fmtNum(selectedFood.kcal_per_100 * selectedFactor)}
+                  </div>
                 </div>
-                <div className="card p-2.5">
-                  <div className="text-[11px] text-protein">Б</div>
-                  <div className="font-semibold">{fmtNum(selectedFood.protein_per_100 * selectedFactor)}</div>
+                <div className="card !p-3">
+                  <div className="text-[10px] font-semibold text-protein">Б</div>
+                  <div className="text-[17px] font-bold mt-1 leading-none">
+                    {fmtNum(selectedFood.protein_per_100 * selectedFactor)}
+                  </div>
                 </div>
-                <div className="card p-2.5">
-                  <div className="text-[11px] text-fat">Ж</div>
-                  <div className="font-semibold">{fmtNum(selectedFood.fat_per_100 * selectedFactor)}</div>
+                <div className="card !p-3">
+                  <div className="text-[10px] font-semibold text-fat">Ж</div>
+                  <div className="text-[17px] font-bold mt-1 leading-none">
+                    {fmtNum(selectedFood.fat_per_100 * selectedFactor)}
+                  </div>
                 </div>
-                <div className="card p-2.5">
-                  <div className="text-[11px] text-carbs">У</div>
-                  <div className="font-semibold">{fmtNum(selectedFood.carbs_per_100 * selectedFactor)}</div>
+                <div className="card !p-3">
+                  <div className="text-[10px] font-semibold text-carbs">У</div>
+                  <div className="text-[17px] font-bold mt-1 leading-none">
+                    {fmtNum(selectedFood.carbs_per_100 * selectedFactor)}
+                  </div>
                 </div>
               </div>
 
@@ -671,13 +680,13 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                         setMode(tab.id);
                         setMissingBarcode(null);
                       }}
-                      className={`min-h-[48px] rounded-xl border flex flex-col items-center justify-center gap-1 text-[11px] font-medium ${
+                      className={`min-h-[56px] rounded-2xl border flex flex-col items-center justify-center gap-1.5 text-[11px] font-medium transition-colors ${
                         active
                           ? 'border-accent bg-accent-soft text-text'
                           : 'border-border bg-surface-2 text-muted'
                       }`}
                     >
-                      <Icon className="w-4 h-4" />
+                      <Icon className="w-[18px] h-[18px]" />
                       {tab.label}
                     </button>
                   );
@@ -693,7 +702,7 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                     onChange={(e) => setSearch(e.target.value)}
                   />
                   {filteredFoods.length === 0 ? (
-                    <p className="text-sm text-muted text-center py-6">
+                    <p className="text-sm text-muted text-center py-6 leading-relaxed">
                       Пока пусто. Отсканируй штрихкод, используй ИИ или добавь вручную.
                     </p>
                   ) : (
@@ -701,31 +710,31 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                       {filteredFoods.map((f) => (
                         <div
                           key={f.id}
-                          className="flex items-center gap-2 bg-surface-2 border border-border rounded-xl p-3"
+                          className="flex items-center gap-2 bg-surface-2 border border-border rounded-2xl pl-3.5 pr-1.5 py-1"
                         >
                           <button
                             type="button"
-                            className="flex-1 text-left"
+                            className="flex-1 min-w-0 text-left py-2"
                             onClick={() => {
                               setSelectedFood(f);
                               setGramsRaw('100');
                             }}
                           >
-                            <div className="text-sm font-medium">{f.name}</div>
-                            <div className="text-xs text-muted tabular-nums">
+                            <div className="text-sm font-semibold truncate">{f.name}</div>
+                            <div className="text-xs text-muted tabular-nums mt-0.5 truncate">
                               {fmtNum(f.kcal_per_100)} ккал / 100 г · Б {fmtNum(f.protein_per_100)}
                             </div>
                           </button>
                           <button
                             type="button"
                             onClick={() => void toggleFavorite(f)}
-                            className={`w-11 h-11 rounded-lg flex items-center justify-center ${
-                              f.is_favorite ? 'text-accent' : 'text-muted'
+                            className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                              f.is_favorite ? 'text-accent' : 'text-faint'
                             }`}
                             aria-label="В избранное"
                           >
                             <Star
-                              className="w-4 h-4"
+                              className="w-[18px] h-[18px]"
                               fill={f.is_favorite ? 'currentColor' : 'none'}
                             />
                           </button>
@@ -742,8 +751,10 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                     <div className="card text-center py-8 text-sm text-muted">Ищу продукт...</div>
                   ) : missingBarcode ? (
                     <div className="card space-y-3">
-                      <p className="text-sm">
-                        Штрихкод <span className="tabular-nums font-semibold">{missingBarcode}</span> не найден в базе.
+                      <p className="text-sm leading-relaxed">
+                        Штрихкод{' '}
+                        <span className="tabular-nums font-semibold">{missingBarcode}</span> не
+                        найден в базе.
                       </p>
                       <label className="btn-primary cursor-pointer">
                         <Camera className="w-4 h-4" />
@@ -774,71 +785,76 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                 <div className="space-y-3">
                   {aiItems ? (
                     <div className="space-y-3">
-                      <p className="text-xs text-muted">
+                      <p className="text-xs text-muted leading-relaxed">
                         {aiLabelBarcode
                           ? 'Проверь цифры с этикетки (на 100 г):'
                           : 'Проверь и при необходимости поправь результат перед сохранением:'}
                       </p>
                       {aiItems.map((it, idx) => (
-                        <div key={idx} className="bg-surface-2 border border-border rounded-xl p-3 space-y-2">
+                        <div
+                          key={idx}
+                          className="bg-surface-2 border border-border rounded-2xl p-3 space-y-2.5"
+                        >
                           <div className="flex gap-2">
                             <input
-                              className="field min-h-[44px]"
+                              className="field min-h-[44px] flex-1 min-w-0"
                               value={it.name}
                               onChange={(e) => updateAiItem(idx, { name: e.target.value })}
                             />
                             {aiItems.length > 1 && (
                               <button
                                 type="button"
-                                className="w-11 h-11 shrink-0 rounded-xl border border-border text-muted flex items-center justify-center"
-                                onClick={() => setAiItems((prev) => prev?.filter((_, i) => i !== idx) ?? null)}
+                                className="icon-btn-soft shrink-0"
+                                onClick={() =>
+                                  setAiItems((prev) => prev?.filter((_, i) => i !== idx) ?? null)
+                                }
                                 aria-label="Убрать позицию"
                               >
-                                <X className="w-4 h-4" />
+                                <X className="w-[18px] h-[18px]" />
                               </button>
                             )}
                           </div>
                           <div className="grid grid-cols-5 gap-1.5 text-center">
-                            <label className="text-[10px] text-muted">
+                            <label className="text-[10px] font-medium text-muted">
                               г
                               <input
-                                className="field min-h-[44px] px-1 text-center tabular-nums mt-0.5"
+                                className="field !min-h-[44px] px-1 text-center tabular-nums mt-1"
                                 inputMode="decimal"
                                 value={it.gramsText}
                                 onChange={(e) => updateAiItem(idx, { gramsText: e.target.value })}
                               />
                             </label>
-                            <label className="text-[10px] text-muted">
+                            <label className="text-[10px] font-medium text-muted">
                               ккал
                               <input
-                                className="field min-h-[44px] px-1 text-center tabular-nums mt-0.5"
+                                className="field !min-h-[44px] px-1 text-center tabular-nums mt-1"
                                 inputMode="decimal"
                                 value={it.kcalText}
                                 onChange={(e) => updateAiItem(idx, { kcalText: e.target.value })}
                               />
                             </label>
-                            <label className="text-[10px] text-protein">
+                            <label className="text-[10px] font-medium text-protein">
                               Б
                               <input
-                                className="field min-h-[44px] px-1 text-center tabular-nums mt-0.5"
+                                className="field !min-h-[44px] px-1 text-center tabular-nums mt-1"
                                 inputMode="decimal"
                                 value={it.proteinText}
                                 onChange={(e) => updateAiItem(idx, { proteinText: e.target.value })}
                               />
                             </label>
-                            <label className="text-[10px] text-fat">
+                            <label className="text-[10px] font-medium text-fat">
                               Ж
                               <input
-                                className="field min-h-[44px] px-1 text-center tabular-nums mt-0.5"
+                                className="field !min-h-[44px] px-1 text-center tabular-nums mt-1"
                                 inputMode="decimal"
                                 value={it.fatText}
                                 onChange={(e) => updateAiItem(idx, { fatText: e.target.value })}
                               />
                             </label>
-                            <label className="text-[10px] text-carbs">
+                            <label className="text-[10px] font-medium text-carbs">
                               У
                               <input
-                                className="field min-h-[44px] px-1 text-center tabular-nums mt-0.5"
+                                className="field !min-h-[44px] px-1 text-center tabular-nums mt-1"
                                 inputMode="decimal"
                                 value={it.carbsText}
                                 onChange={(e) => updateAiItem(idx, { carbsText: e.target.value })}
@@ -873,7 +889,7 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                       )}
                       <button
                         type="button"
-                        className="btn-secondary w-full"
+                        className="btn-ghost w-full"
                         onClick={() => {
                           setAiItems(null);
                           setAiLabelBarcode(null);
@@ -885,15 +901,15 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                   ) : (
                     <div className="space-y-3">
                       <textarea
-                        className="field py-3 min-h-[92px] resize-none"
+                        className="field py-3 min-h-[96px] resize-none leading-relaxed"
                         placeholder="Например: 200 г куриной грудки, 150 г варёного риса, ложка оливкового масла"
                         value={aiText}
                         onChange={(e) => setAiText(e.target.value)}
                       />
                       <div className="space-y-1.5">
                         <div className="flex items-center gap-2">
-                          <label className="btn-secondary cursor-pointer flex-1 min-h-[44px]">
-                            <Camera className="w-4 h-4" />
+                          <label className="btn-secondary cursor-pointer flex-1 min-w-0 min-h-[44px] !px-2 text-[13px] whitespace-nowrap">
+                            <Camera className="w-4 h-4 shrink-0" />
                             Сфоткать тарелку
                             <input
                               type="file"
@@ -906,8 +922,8 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                               }}
                             />
                           </label>
-                          <label className="btn-secondary cursor-pointer flex-1 min-h-[44px]">
-                            <ImageIcon className="w-4 h-4" />
+                          <label className="btn-secondary cursor-pointer flex-1 min-w-0 min-h-[44px] !px-2 text-[13px] whitespace-nowrap">
+                            <ImageIcon className="w-4 h-4 shrink-0" />
                             Из галереи
                             <input
                               type="file"
@@ -921,12 +937,14 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                           </label>
                         </div>
                         {aiImageFile && (
-                          <div className="flex items-center justify-between gap-2 bg-surface-2 border border-border rounded-xl pl-3 pr-1 py-0.5">
-                            <span className="text-xs text-muted truncate">Фото: {aiImageFile.name}</span>
+                          <div className="flex items-center justify-between gap-2 bg-surface-2 border border-border rounded-2xl pl-3.5 pr-1 py-0.5">
+                            <span className="text-xs text-muted truncate">
+                              Фото: {aiImageFile.name}
+                            </span>
                             <button
                               type="button"
                               onClick={() => setAiImageFile(null)}
-                              className="w-11 h-11 rounded-lg flex items-center justify-center text-muted shrink-0"
+                              className="w-11 h-11 rounded-xl flex items-center justify-center text-muted shrink-0"
                               aria-label="Убрать фото"
                             >
                               <X className="w-4 h-4" />
@@ -956,20 +974,20 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                     value={manualName}
                     onChange={(e) => setManualName(e.target.value)}
                   />
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="text-xs text-muted">
-                      Граммы
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-semibold text-muted">Граммы</span>
                       <input
-                        className="field tabular-nums mt-1"
+                        className="field tabular-nums"
                         inputMode="decimal"
                         value={manualGrams}
                         onChange={(e) => setManualGrams(e.target.value)}
                       />
                     </label>
-                    <label className="text-xs text-muted">
-                      Ккал (всего)
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-semibold text-muted">Ккал (всего)</span>
                       <input
-                        className="field tabular-nums mt-1"
+                        className="field tabular-nums"
                         inputMode="decimal"
                         placeholder="0"
                         value={manualKcal}
@@ -977,31 +995,31 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                       />
                     </label>
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <label className="text-xs text-protein">
-                      Белки (г)
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-semibold text-protein">Белки (г)</span>
                       <input
-                        className="field tabular-nums mt-1"
+                        className="field tabular-nums"
                         inputMode="decimal"
                         placeholder="0"
                         value={manualP}
                         onChange={(e) => setManualP(e.target.value)}
                       />
                     </label>
-                    <label className="text-xs text-fat">
-                      Жиры (г)
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-semibold text-fat">Жиры (г)</span>
                       <input
-                        className="field tabular-nums mt-1"
+                        className="field tabular-nums"
                         inputMode="decimal"
                         placeholder="0"
                         value={manualF}
                         onChange={(e) => setManualF(e.target.value)}
                       />
                     </label>
-                    <label className="text-xs text-carbs">
-                      Углеводы (г)
+                    <label className="block space-y-1.5">
+                      <span className="text-xs font-semibold text-carbs">Углеводы (г)</span>
                       <input
-                        className="field tabular-nums mt-1"
+                        className="field tabular-nums"
                         inputMode="decimal"
                         placeholder="0"
                         value={manualC}
@@ -1009,12 +1027,12 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                       />
                     </label>
                   </div>
-                  <label className="flex items-center gap-2.5 text-sm text-muted min-h-[44px]">
+                  <label className="flex items-center gap-2.5 text-sm text-text-soft min-h-[44px]">
                     <input
                       type="checkbox"
                       checked={saveToDb}
                       onChange={(e) => setSaveToDb(e.target.checked)}
-                      className="w-5 h-5 accent-current rounded"
+                      className="w-5 h-5 rounded accent-[var(--accent)]"
                     />
                     Сохранить в мои продукты
                   </label>

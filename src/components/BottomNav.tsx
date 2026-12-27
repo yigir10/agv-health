@@ -1,4 +1,4 @@
-import { Dumbbell, Home, LineChart, Sparkles, Utensils } from 'lucide-react';
+import { Dumbbell, House, LineChart, Sparkles, Utensils } from 'lucide-react';
 import type { AppTab } from '../types/database';
 
 interface BottomNavProps {
@@ -6,8 +6,8 @@ interface BottomNavProps {
   onChange: (tab: AppTab) => void;
 }
 
-const ITEMS: Array<{ id: AppTab; label: string; icon: typeof Home }> = [
-  { id: 'today', label: 'Сегодня', icon: Home },
+const ITEMS: Array<{ id: AppTab; label: string; icon: typeof House }> = [
+  { id: 'today', label: 'Сегодня', icon: House },
   { id: 'gym', label: 'Зал', icon: Dumbbell },
   { id: 'coach', label: 'Коч', icon: Sparkles },
   { id: 'food', label: 'Еда', icon: Utensils },
@@ -16,10 +16,11 @@ const ITEMS: Array<{ id: AppTab; label: string; icon: typeof Home }> = [
 
 export function BottomNav({ activeTab, onChange }: BottomNavProps) {
   return (
-    <nav className="bottom-nav fixed bottom-0 inset-x-0 z-40 border-t border-border pb-safe">
-      <div className="max-w-lg mx-auto grid grid-cols-5 h-16 items-stretch">
+    <nav className="bottom-nav" aria-label="Основная навигация">
+      <div className="grid grid-cols-5 h-[68px] items-stretch px-1.5">
         {ITEMS.map((item) => {
           const active = item.id === activeTab;
+
           if (item.id === 'coach') {
             return (
               <button
@@ -27,17 +28,19 @@ export function BottomNav({ activeTab, onChange }: BottomNavProps) {
                 type="button"
                 onClick={() => onChange('coach')}
                 aria-label="Коч"
-                className="relative flex flex-col items-center justify-end pb-2 h-full"
+                aria-current={active ? 'page' : undefined}
+                className="relative flex flex-col items-center justify-end pb-2.5 h-full min-h-[48px]"
               >
                 <span
-                  className={`absolute -top-5 w-14 h-14 rounded-full flex items-center justify-center border-4 border-bg bg-accent text-accent-fg transition-all duration-200 ${
+                  className={`absolute -top-[22px] w-[52px] h-[52px] rounded-full flex items-center justify-center bg-accent text-accent-fg transition-transform duration-200 ${
                     active ? 'scale-105' : 'active:scale-95'
                   }`}
                   style={{
-                    boxShadow: '0 0 0 4px var(--accent-soft), 0 10px 24px -6px var(--accent-glow)',
+                    boxShadow:
+                      '0 0 0 4px rgba(10, 10, 11, 0.92), 0 12px 28px -8px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.28)',
                   }}
                 >
-                  <Sparkles className="w-6 h-6" strokeWidth={active ? 2.3 : 2} />
+                  <Sparkles className="w-[21px] h-[21px]" strokeWidth={active ? 2.4 : 2} />
                 </span>
                 <span
                   className={`text-[10px] font-semibold leading-none transition-colors ${
@@ -49,6 +52,7 @@ export function BottomNav({ activeTab, onChange }: BottomNavProps) {
               </button>
             );
           }
+
           const Icon = item.icon;
           return (
             <button
@@ -56,16 +60,17 @@ export function BottomNav({ activeTab, onChange }: BottomNavProps) {
               type="button"
               onClick={() => onChange(item.id)}
               aria-label={item.label}
-              className={`flex flex-col items-center justify-center gap-1 min-h-[48px] transition-colors ${
+              aria-current={active ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center gap-1 h-full min-h-[48px] rounded-3xl transition-colors ${
                 active ? 'text-accent' : 'text-muted'
               }`}
             >
               <span
-                className={`flex items-center justify-center w-11 h-7 rounded-full transition-all duration-200 ${
-                  active ? 'bg-accent-soft' : 'bg-transparent'
+                className={`flex items-center justify-center w-12 h-7 rounded-full transition-colors duration-200 ${
+                  active ? 'bg-accent-soft' : ''
                 }`}
               >
-                <Icon className="w-[18px] h-[18px]" strokeWidth={active ? 2.3 : 1.8} />
+                <Icon className="w-[19px] h-[19px]" strokeWidth={active ? 2.3 : 1.8} />
               </span>
               <span className={`text-[10px] leading-none ${active ? 'font-semibold' : 'font-medium'}`}>
                 {item.label}

@@ -555,70 +555,197 @@ export function ProgressPage() {
     return { workoutsLast7, volumeLast7: Math.round(volumeLast7), streak };
   }, [workouts, sets]);
 
+  const chartTooltip = {
+    backgroundColor: 'var(--surface-2)',
+    border: '1px solid var(--border-strong)',
+    borderRadius: 14,
+    color: 'var(--text)',
+    fontSize: 12,
+    padding: '8px 12px',
+    boxShadow: '0 12px 30px -12px rgba(0, 0, 0, 0.85)',
+  } as const;
+
+  const axisProps = { stroke: 'var(--faint)', fontSize: 11, tickLine: false, axisLine: false } as const;
+
   return (
     <div className="max-w-lg mx-auto px-4 pt-4 pb-nav-safe pt-safe space-y-4 page-enter">
-      <h1 className="text-2xl font-bold">Прогресс</h1>
+      <h1 className="text-[30px] font-bold leading-tight">Прогресс</h1>
 
       <SyncBanner />
 
-      <div className="grid grid-cols-3 gap-1.5 bg-surface p-1 rounded-2xl border border-border shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-        <button
-          type="button"
-          onClick={() => setMode('weight')}
-          className={`min-h-[44px] rounded-xl text-sm font-medium transition-colors ${
-            mode === 'weight' ? 'bg-accent text-accent-fg' : 'text-muted'
-          }`}
-        >
-          Вес тела
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode('exercises')}
-          className={`min-h-[44px] rounded-xl text-sm font-medium transition-colors ${
-            mode === 'exercises' ? 'bg-accent text-accent-fg' : 'text-muted'
-          }`}
-        >
-          Упражнения
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode('nutrition')}
-          className={`min-h-[44px] rounded-xl text-sm font-medium transition-colors ${
-            mode === 'nutrition' ? 'bg-accent text-accent-fg' : 'text-muted'
-          }`}
-        >
-          Питание
-        </button>
+      <div className="segmented grid-cols-3" role="tablist" aria-label="Раздел прогресса">
+        {(
+          [
+            { id: 'weight', label: 'Вес тела' },
+            { id: 'exercises', label: 'Упражнения' },
+            { id: 'nutrition', label: 'Питание' },
+          ] as Array<{ id: ProgressMode; label: string }>
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={mode === t.id}
+            onClick={() => setMode(t.id)}
+            className={`segmented-item ${mode === t.id ? 'segmented-item-active' : ''}`}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
 
       {mode === 'weight' ? (
         <div className="space-y-4">
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="segmented grid-cols-4" role="group" aria-label="Период">
             {([
-              { id: 30, label: '30д' },
-              { id: 90, label: '90д' },
+              { id: 30, label: '30 дней' },
+              { id: 90, label: '90 дней' },
               { id: 365, label: 'Год' },
               { id: 0, label: 'Всё' },
             ] as Array<{ id: RangeDays; label: string }>).map((r) => (
               <button
                 key={r.id}
                 type="button"
+                aria-pressed={rangeDays === r.id}
                 onClick={() => setRangeDays(r.id)}
-                className={`min-h-[44px] rounded-xl text-xs font-medium border ${
-                  rangeDays === r.id
-                    ? 'border-accent bg-accent-soft text-text'
-                    : 'border-border bg-surface text-muted'
-                }`}
+                className={`segmented-item ${rangeDays === r.id ? 'segmented-item-active' : ''}`}
               >
                 {r.label}
               </button>
             ))}
           </div>
 
-          <div className="card space-y-3">
-            <div className="flex items-center gap-2 text-sm font-medium">
-              <Scale className="w-4 h-4 text-accent" />
-              <span>Записать вес за дату</span>
+          <div className="grid grid-cols-2 gap-3 tabular-nums">
+            <div className="card !p-4">
+              <div className="text-xs text-muted">Среднее за 7 дней</div>
+              <div className="text-[26px] font-bold leading-none mt-2">
+                {latestTrend ? (
+                  <>
+                    {fmtNum(latestTrend.trend)}
+                    <span className="text-sm font-medium text-muted ml-1">кг</span>
+                  </>
+                ) : (
+                  '—'
+                )}
+              </div>
+            </div>
+            <div className="card !p-4">
+              <div className="text-xs text-muted">Динамика тренда</div>
+              <div className="text-[26px] font-bold leading-none mt-2">
+                {trendDelta !== null ? (
+                  <span className={deltaTone(trendDelta)}>
+                    {trendDelta < -0.05 ? '↓' : trendDelta > 0.05 ? '↑' : '→'}{' '}
+                    {fmtNum(Math.abs(trendDelta))}
+                    <span className="text-sm font-medium text-muted ml-1">кг</span>
+                  </span>
+                ) : (
+                  '—'
+                )}
+              </div>
+            </div>
+            <div className="card !p-4">
+              <div className="text-xs text-muted">ИМТ</div>
+              <div className="text-[26px] font-bold leading-none mt-2">{bmi ? fmtNum(bmi.value) : '—'}</div>
+              <div className="text-[11px] text-muted mt-1.5 leading-snug">
+                {bmi ? bmi.label : 'Укажи рост в «Настройках» → «Профиль»'}
+              </div>
+            </div>
+            <div className="card !p-4">
+              <div className="text-xs text-muted">Прогноз цели</div>
+              <div className="text-[17px] font-bold leading-tight mt-2">{goalForecast.value}</div>
+              <div className="text-[11px] text-muted mt-1.5 leading-snug">{goalForecast.hint}</div>
+            </div>
+          </div>
+
+          <div className="card !p-4">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <h2 className="section-title">Динамика веса</h2>
+              <div className="flex items-center gap-3 text-[11px] text-muted">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full" style={{ background: 'var(--accent)' }} />
+                  Тренд 7д
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full" style={{ background: 'var(--muted)' }} />
+                  Вес
+                </span>
+              </div>
+            </div>
+            {filteredTrend.length === 0 ? (
+              <div className="h-56 flex items-center justify-center text-sm text-muted text-center leading-relaxed px-4">
+                Запиши вес на экране «Сегодня», чтобы увидеть график и 7-дневный тренд.
+              </div>
+            ) : (
+              <div className="h-60 -mx-1">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={filteredTrend} margin={{ top: 8, right: 8, bottom: 0, left: -22 }}>
+                    <defs>
+                      <linearGradient id="weightTrendFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.3} />
+                        <stop offset="100%" stopColor="var(--accent)" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid stroke="rgba(255,255,255,0.055)" vertical={false} />
+                    <XAxis dataKey="label" {...axisProps} minTickGap={28} />
+                    <YAxis
+                      {...axisProps}
+                      domain={[
+                        (dataMin: number) => Math.floor(Math.min(dataMin, targetWeight ?? dataMin) - 2),
+                        'auto',
+                      ]}
+                      width={44}
+                    />
+                    <Tooltip contentStyle={chartTooltip} cursor={{ stroke: 'var(--border-strong)' }} />
+                    <Area
+                      type="monotone"
+                      dataKey="weight_kg"
+                      name="Вес"
+                      stroke="var(--muted)"
+                      strokeWidth={1.5}
+                      fill="transparent"
+                      dot={false}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="trend"
+                      name="Тренд 7д"
+                      stroke="var(--accent)"
+                      strokeWidth={2.5}
+                      fill="url(#weightTrendFill)"
+                      dot={false}
+                      activeDot={{ r: 4, fill: 'var(--accent)', stroke: 'var(--bg)', strokeWidth: 2 }}
+                    />
+                    {targetWeight != null && (
+                      <ReferenceLine
+                        y={targetWeight}
+                        stroke="var(--ok)"
+                        strokeDasharray="4 4"
+                        ifOverflow="extendDomain"
+                        label={{
+                          value: `Цель ${fmtNum(targetWeight)} кг`,
+                          position: 'insideTopRight',
+                          fill: 'var(--ok)',
+                          fontSize: 11,
+                        }}
+                      />
+                    )}
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+            {targetWeight != null && filteredTrend.length > 0 && (
+              <p className="text-[11px] text-muted mt-2 leading-relaxed">
+                Пунктир — желаемый вес {fmtNum(targetWeight)} кг.
+              </p>
+            )}
+          </div>
+
+          <section className="card space-y-3.5">
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-xl bg-accent-soft flex items-center justify-center text-accent">
+                <Scale className="w-[18px] h-[18px]" strokeWidth={2.2} />
+              </span>
+              <span className="text-[15px] font-semibold">Записать вес за дату</span>
             </div>
             <div className="flex gap-2">
               <input
@@ -635,178 +762,72 @@ export function ProgressPage() {
                 placeholder="кг"
                 value={newWeight}
                 onChange={(e) => setNewWeight(e.target.value)}
+                aria-label="Вес в кг"
               />
             </div>
             <button
               type="button"
-              className="btn-primary w-full min-h-[44px]"
+              className="btn-primary w-full"
               disabled={addingWeight || !newWeight.trim()}
               onClick={() => void addWeightForDate()}
             >
               {addingWeight ? 'Сохраняю...' : 'Сохранить вес'}
             </button>
-          </div>
+          </section>
 
-          <div className="grid grid-cols-2 gap-3 tabular-nums">
-            <div className="card">
-              <div className="text-xs text-muted">Среднее за 7 дней</div>
-              <div className="text-2xl font-bold mt-1">
-                {latestTrend ? `${fmtNum(latestTrend.trend)} кг` : '—'}
-              </div>
-            </div>
-            <div className="card">
-              <div className="text-xs text-muted">Динамика тренда</div>
-              <div className="text-2xl font-bold mt-1">
-                {trendDelta !== null ? (
-                  <span className={deltaTone(trendDelta)}>
-                    {trendDelta < -0.05 ? '↓' : trendDelta > 0.05 ? '↑' : '→'}{' '}
-                    {fmtNum(Math.abs(trendDelta))} кг
-                  </span>
-                ) : (
-                  '—'
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 tabular-nums">
-            <div className="card">
-              <div className="text-xs text-muted">ИМТ</div>
-              <div className="text-2xl font-bold mt-1">{bmi ? fmtNum(bmi.value) : '—'}</div>
-              <div className="text-[11px] text-muted mt-0.5">
-                {bmi ? bmi.label : 'Укажи рост в «Настройках» → «Профиль»'}
-              </div>
-            </div>
-            <div className="card">
-              <div className="text-xs text-muted">Прогноз цели</div>
-              <div className="text-lg font-bold mt-1 leading-tight">{goalForecast.value}</div>
-              <div className="text-[11px] text-muted mt-0.5">{goalForecast.hint}</div>
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="card h-64">
-              {filteredTrend.length === 0 ? (
-                <div className="h-full flex items-center justify-center text-sm text-muted text-center">
-                  Запиши вес на экране «Сегодня», чтобы увидеть график и 7-дневный тренд.
-                </div>
-              ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={filteredTrend} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
-                  <defs>
-                    <linearGradient id="weightTrendFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.32} />
-                      <stop offset="100%" stopColor="var(--accent)" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-                  <XAxis dataKey="label" stroke="var(--muted)" fontSize={11} />
-                  <YAxis stroke="var(--muted)" fontSize={11} domain={['auto', 'auto']} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'var(--surface-2)',
-                      border: '1px solid var(--border)',
-                      borderRadius: 12,
-                      color: 'var(--text)',
-                      fontSize: 12,
-                    }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="weight_kg"
-                    name="Вес"
-                    stroke="var(--muted)"
-                    strokeWidth={1}
-                    fill="transparent"
-                    dot={{ r: 3, fill: 'var(--muted)' }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="trend"
-                    name="Тренд 7д"
-                    stroke="var(--accent)"
-                    strokeWidth={2.5}
-                    fill="url(#weightTrendFill)"
-                    dot={false}
-                  />
-                  {targetWeight != null && (
-                    <ReferenceLine
-                      y={targetWeight}
-                      stroke="var(--ok)"
-                      strokeDasharray="4 4"
-                      ifOverflow="extendDomain"
-                      label={{
-                        value: `Цель ${fmtNum(targetWeight)} кг`,
-                        position: 'insideTopRight',
-                        fill: 'var(--ok)',
-                        fontSize: 11,
-                      }}
-                    />
-                  )}
-                </AreaChart>
-              </ResponsiveContainer>
-            )}
-            </div>
-            {targetWeight != null && (
-              <p className="text-[11px] text-muted px-1">
-                Пунктир — желаемый вес {fmtNum(targetWeight)} кг. Цветная линия — 7-дневный тренд.
-              </p>
-            )}
-          </div>
-
-          <div className="card space-y-2.5 tabular-nums">
+          <section className="card space-y-3 tabular-nums">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-medium">Сводка за 30 дней</h2>
+              <h2 className="section-title">Сводка за 30 дней</h2>
               {monthSummary.weightChange !== null && (
-                <span className={`text-xs font-medium ${deltaTone(monthSummary.weightChange)}`}>
+                <span className={`pill bg-surface-2 border border-border ${deltaTone(monthSummary.weightChange)}`}>
                   вес {monthSummary.weightChange > 0 ? '+' : ''}
                   {fmtNum(monthSummary.weightChange)} кг
                 </span>
               )}
             </div>
-            <div className="grid grid-cols-2 gap-2 text-sm">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-3">
               <div>
                 <div className="text-[11px] text-muted">Средние ккал (дни с едой)</div>
-                <div className="font-semibold">
+                <div className="text-[15px] font-semibold mt-0.5">
                   {monthSummary.avgKcal !== null ? `${monthSummary.avgKcal} ккал` : '—'}
                 </div>
               </div>
               <div>
                 <div className="text-[11px] text-muted">Средний белок</div>
-                <div className="font-semibold">
+                <div className="text-[15px] font-semibold mt-0.5">
                   {monthSummary.avgProtein !== null ? `${monthSummary.avgProtein} г` : '—'}
                 </div>
               </div>
               <div>
                 <div className="text-[11px] text-muted">Тренировок</div>
-                <div className="font-semibold">{monthSummary.workouts30}</div>
+                <div className="text-[15px] font-semibold mt-0.5">{monthSummary.workouts30}</div>
               </div>
               <div>
                 <div className="text-[11px] text-muted">Объём, кг поднято</div>
-                <div className="font-semibold">{fmtNum(monthSummary.volume30)}</div>
+                <div className="text-[15px] font-semibold mt-0.5">{fmtNum(monthSummary.volume30)}</div>
               </div>
             </div>
-          </div>
+          </section>
 
           {weights.length > 0 && (
-            <div className="card space-y-2">
-              <h2 className="text-sm font-medium text-muted">История записей</h2>
-              <div className="divide-y divide-border max-h-60 overflow-y-auto">
+            <section className="card space-y-1">
+              <h2 className="section-title mb-2">История записей</h2>
+              <div className="divide-y divide-border max-h-72 overflow-y-auto -mx-1 px-1">
                 {[...weights].reverse().slice(0, 30).map((w) => (
-                  <div key={w.id} className="py-2 tabular-nums">
+                  <div key={w.id} className="py-1.5 tabular-nums">
                     {editWeightId === w.id ? (
-                      <div className="space-y-2">
+                      <div className="space-y-2 py-1">
                         <div className="flex gap-2">
                           <input
                             type="date"
-                            className="field flex-1 min-w-0 min-h-[44px] px-2"
+                            className="field flex-1 min-w-0"
                             value={editWeightDate}
                             max={todayISO()}
                             onChange={(e) => setEditWeightDate(e.target.value)}
                             aria-label="Дата записи веса"
                           />
                           <input
-                            className="field w-20 shrink-0 min-h-[44px] px-2 text-center"
+                            className="field w-20 shrink-0 px-2 text-center"
                             inputMode="decimal"
                             value={editWeightValue}
                             onChange={(e) => setEditWeightValue(e.target.value)}
@@ -816,7 +837,7 @@ export function ProgressPage() {
                         <div className="flex gap-2">
                           <button
                             type="button"
-                            className="btn-primary flex-1 min-h-[44px] text-sm"
+                            className="btn-primary flex-1 text-sm"
                             disabled={savingWeightEdit}
                             onClick={() => void saveWeightEdit(w)}
                           >
@@ -825,7 +846,7 @@ export function ProgressPage() {
                           </button>
                           <button
                             type="button"
-                            className="btn-secondary min-h-[44px] px-3 text-sm"
+                            className="btn-secondary px-3"
                             onClick={() => setEditWeightId(null)}
                             aria-label="Отменить редактирование"
                           >
@@ -834,19 +855,21 @@ export function ProgressPage() {
                         </div>
                       </div>
                     ) : (
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm text-muted">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[13px] text-muted">
                           {formatShortDate(w.log_date)}
                           {w.id.startsWith('queued-') && (
                             <span className="text-accent"> · ждёт отправки</span>
                           )}
                         </span>
-                        <div className="flex items-center gap-1">
-                          <span className="text-sm font-semibold">{fmtNum(w.weight_kg)} кг</span>
+                        <div className="flex items-center gap-0.5">
+                          <span className="text-sm font-semibold mr-1">
+                            {fmtNum(w.weight_kg)} кг
+                          </span>
                           <button
                             type="button"
                             onClick={() => startEditWeight(w)}
-                            className="w-11 h-11 rounded-lg text-muted flex items-center justify-center"
+                            className="w-11 h-11 rounded-xl text-muted flex items-center justify-center"
                             aria-label="Изменить запись веса"
                           >
                             <Pencil className="w-4 h-4" />
@@ -854,7 +877,7 @@ export function ProgressPage() {
                           <button
                             type="button"
                             onClick={() => void deleteWeight(w)}
-                            className="w-11 h-11 rounded-lg text-muted flex items-center justify-center"
+                            className="w-11 h-11 rounded-xl text-muted flex items-center justify-center"
                             aria-label="Удалить запись веса"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -865,65 +888,72 @@ export function ProgressPage() {
                   </div>
                 ))}
               </div>
-            </div>
+            </section>
           )}
         </div>
       ) : mode === 'exercises' ? (
         <div className="space-y-4">
-          <div className="grid grid-cols-3 gap-2 tabular-nums">
-            <div className="card p-3">
-              <div className="text-[11px] text-muted">За 7 дней</div>
-              <div className="text-xl font-bold mt-1">{trainingSummary.workoutsLast7}</div>
-              <div className="text-[11px] text-muted">тренировок</div>
+          <div className="grid grid-cols-3 gap-2.5 tabular-nums">
+            <div className="card !p-3.5">
+              <div className="text-[11px] text-muted leading-snug">За 7 дней</div>
+              <div className="text-[24px] font-bold leading-none mt-2">{trainingSummary.workoutsLast7}</div>
+              <div className="text-[11px] text-muted mt-1">тренировок</div>
             </div>
-            <div className="card p-3">
-              <div className="text-[11px] text-muted">Объём 7д</div>
-              <div className="text-xl font-bold mt-1">{fmtNum(trainingSummary.volumeLast7)}</div>
-              <div className="text-[11px] text-muted">кг поднято</div>
+            <div className="card !p-3.5">
+              <div className="text-[11px] text-muted leading-snug">Объём 7д</div>
+              <div className="text-[24px] font-bold leading-none mt-2">{fmtNum(trainingSummary.volumeLast7)}</div>
+              <div className="text-[11px] text-muted mt-1">кг поднято</div>
             </div>
-            <div className="card p-3">
-              <div className="text-[11px] text-muted">Серия</div>
-              <div className="text-xl font-bold mt-1">{trainingSummary.streak}</div>
-              <div className="text-[11px] text-muted">дней подряд</div>
+            <div className="card !p-3.5">
+              <div className="text-[11px] text-muted leading-snug">Серия</div>
+              <div className="text-[24px] font-bold leading-none mt-2">{trainingSummary.streak}</div>
+              <div className="text-[11px] text-muted mt-1">дней подряд</div>
             </div>
           </div>
+
           {usedExercises.length === 0 ? (
-            <div className="card text-center py-10 space-y-2">
-              <Dumbbell className="w-8 h-8 mx-auto text-muted opacity-60" />
-              <p className="text-sm text-muted">
+            <div className="card text-center py-10 space-y-3">
+              <span className="w-12 h-12 rounded-2xl bg-surface-2 border border-border mx-auto flex items-center justify-center text-muted">
+                <Dumbbell className="w-5 h-5" />
+              </span>
+              <p className="text-sm text-muted leading-relaxed max-w-[260px] mx-auto">
                 Выполни первую тренировку в разделе «Зал», чтобы здесь появился график рабочих весов.
               </p>
             </div>
           ) : (
             <>
-              <select
-                className="field"
-                value={selectedExId}
-                onChange={(e) => setSelectedExId(e.target.value)}
-              >
-                {usedExercises.map((ex) => (
-                  <option key={ex.id} value={ex.id}>
-                    {ex.name}
-                  </option>
-                ))}
-              </select>
+              <label className="block space-y-1.5">
+                <span className="text-xs font-semibold text-muted">Упражнение</span>
+                <select
+                  className="field"
+                  value={selectedExId}
+                  onChange={(e) => setSelectedExId(e.target.value)}
+                >
+                  {usedExercises.map((ex) => (
+                    <option key={ex.id} value={ex.id}>
+                      {ex.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
               <div className="grid grid-cols-2 gap-3 tabular-nums">
                 {exerciseChart.pr && (
-                  <div className="card">
+                  <div className="card !p-4">
                     <div className="text-xs text-muted">Лучший подход</div>
-                    <div className="text-xl font-bold text-accent mt-1">
-                      {exerciseChart.pr.weight} кг × {exerciseChart.pr.reps}
+                    <div className="text-[22px] font-bold text-accent leading-none mt-2">
+                      {fmtNum(exerciseChart.pr.weight)}
+                      <span className="text-sm font-medium text-muted ml-1">кг</span>
+                      <span className="text-muted font-medium mx-1">×</span>
+                      {exerciseChart.pr.reps}
                     </div>
                   </div>
                 )}
-                <div className="card">
+                <div className="card !p-4">
                   <div className="text-xs text-muted">Прогресс веса</div>
                   <div
-                    className={`text-xl font-bold mt-1 ${
-                      exerciseChart.progressPct != null && exerciseChart.progressPct > 0
-                        ? 'text-ok'
-                        : ''
+                    className={`text-[22px] font-bold leading-none mt-2 ${
+                      exerciseChart.progressPct != null && exerciseChart.progressPct > 0 ? 'text-ok' : ''
                     }`}
                   >
                     {exerciseChart.progressPct !== null
@@ -933,70 +963,55 @@ export function ProgressPage() {
                 </div>
               </div>
 
-              <div className="card h-64">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart
-                    data={exerciseChart.points}
-                    margin={{ top: 8, right: 8, bottom: 0, left: -18 }}
-                  >
-                    <defs>
-                      <linearGradient id="exerciseAreaFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.35} />
-                        <stop offset="100%" stopColor="var(--accent)" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-                    <XAxis dataKey="label" stroke="var(--muted)" fontSize={11} />
-                    <YAxis stroke="var(--muted)" fontSize={11} domain={['auto', 'auto']} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: 'var(--surface-2)',
-                        border: '1px solid var(--border)',
-                        borderRadius: 12,
-                        color: 'var(--text)',
-                        fontSize: 12,
-                      }}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="maxWeight"
-                      name="Макс. вес (кг)"
-                      stroke="var(--accent)"
-                      strokeWidth={2.5}
-                      fill="url(#exerciseAreaFill)"
-                      dot={{ r: 3.5, fill: 'var(--accent)' }}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
+              <div className="card !p-4">
+                <h2 className="section-title mb-2">Рабочий вес</h2>
+                <div className="h-60 -mx-1">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={exerciseChart.points} margin={{ top: 8, right: 8, bottom: 0, left: -22 }}>
+                      <defs>
+                        <linearGradient id="exerciseAreaFill" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.32} />
+                          <stop offset="100%" stopColor="var(--accent)" stopOpacity={0} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid stroke="rgba(255,255,255,0.055)" vertical={false} />
+                      <XAxis dataKey="label" {...axisProps} minTickGap={28} />
+                      <YAxis {...axisProps} domain={['auto', 'auto']} width={44} />
+                      <Tooltip contentStyle={chartTooltip} cursor={{ stroke: 'var(--border-strong)' }} />
+                      <Area
+                        type="monotone"
+                        dataKey="maxWeight"
+                        name="Макс. вес (кг)"
+                        stroke="var(--accent)"
+                        strokeWidth={2.5}
+                        fill="url(#exerciseAreaFill)"
+                        dot={{ r: 3, fill: 'var(--accent)', strokeWidth: 0 }}
+                        activeDot={{ r: 4.5, fill: 'var(--accent)', stroke: 'var(--bg)', strokeWidth: 2 }}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
               </div>
 
               {exerciseChart.weeklyVolume.length > 0 && (
-                <div className="card space-y-2">
-                  <h2 className="text-sm font-medium text-muted">Объём по неделям, кг</h2>
-                  <div className="h-44">
+                <div className="card !p-4">
+                  <h2 className="section-title mb-2">Объём по неделям, кг</h2>
+                  <div className="h-44 -mx-1">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
                         data={exerciseChart.weeklyVolume}
-                        margin={{ top: 8, right: 8, bottom: 0, left: -18 }}
+                        margin={{ top: 8, right: 8, bottom: 0, left: -22 }}
                       >
-                        <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-                        <XAxis dataKey="label" stroke="var(--muted)" fontSize={11} />
-                        <YAxis stroke="var(--muted)" fontSize={11} />
-                        <Tooltip
-                          contentStyle={{
-                            backgroundColor: 'var(--surface-2)',
-                            border: '1px solid var(--border)',
-                            borderRadius: 12,
-                            color: 'var(--text)',
-                            fontSize: 12,
-                          }}
-                        />
+                        <CartesianGrid stroke="rgba(255,255,255,0.055)" vertical={false} />
+                        <XAxis dataKey="label" {...axisProps} minTickGap={20} />
+                        <YAxis {...axisProps} width={44} />
+                        <Tooltip contentStyle={chartTooltip} cursor={{ fill: 'rgba(255,255,255,0.04)' }} />
                         <Bar
                           dataKey="volume"
                           name="Объём (кг)"
                           fill="var(--accent)"
-                          radius={[6, 6, 0, 0]}
-                          maxBarSize={22}
+                          radius={[6, 6, 2, 2]}
+                          maxBarSize={20}
                         />
                       </BarChart>
                     </ResponsiveContainer>
@@ -1009,64 +1024,67 @@ export function ProgressPage() {
       ) : (
         <div className="space-y-4">
           {foodLogs.length === 0 ? (
-            <div className="card text-center py-10 space-y-2">
-              <Utensils className="w-8 h-8 mx-auto text-muted opacity-60" />
-              <p className="text-sm text-muted">
-                Записывай еду на экране «Еда» — здесь появится график калорий за 14 дней и средние за неделю.
+            <div className="card text-center py-10 space-y-3">
+              <span className="w-12 h-12 rounded-2xl bg-surface-2 border border-border mx-auto flex items-center justify-center text-muted">
+                <Utensils className="w-5 h-5" />
+              </span>
+              <p className="text-sm text-muted leading-relaxed max-w-[260px] mx-auto">
+                Записывай еду на экране «Еда» — здесь появится график калорий за 14 дней и средние за
+                неделю.
               </p>
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-3 gap-2 tabular-nums">
-                <div className="card p-3">
-                  <div className="text-[11px] text-muted">Среднее за 7д</div>
-                  <div className="text-xl font-bold mt-1">
+              <div className="grid grid-cols-3 gap-2.5 tabular-nums">
+                <div className="card !p-3.5">
+                  <div className="text-[11px] text-muted leading-snug">Среднее за 7д</div>
+                  <div className="text-[24px] font-bold leading-none mt-2">
                     {nutritionSummary.avgKcal !== null ? nutritionSummary.avgKcal : '—'}
                   </div>
-                  <div className="text-[11px] text-muted">ккал</div>
+                  <div className="text-[11px] text-muted mt-1">ккал</div>
                 </div>
-                <div className="card p-3">
-                  <div className="text-[11px] text-muted">Белки за 7д</div>
-                  <div className="text-xl font-bold mt-1">
-                    {nutritionSummary.avgProtein !== null ? `${nutritionSummary.avgProtein} г` : '—'}
+                <div className="card !p-3.5">
+                  <div className="text-[11px] text-muted leading-snug">Белки за 7д</div>
+                  <div className="text-[24px] font-bold leading-none mt-2">
+                    {nutritionSummary.avgProtein !== null
+                      ? `${nutritionSummary.avgProtein}`
+                      : '—'}
                   </div>
-                  <div className="text-[11px] text-muted">в среднем</div>
+                  <div className="text-[11px] text-muted mt-1">грамм в среднем</div>
                 </div>
-                <div className="card p-3">
-                  <div className="text-[11px] text-muted">В цели</div>
-                  <div className="text-xl font-bold mt-1">
+                <div className="card !p-3.5">
+                  <div className="text-[11px] text-muted leading-snug">В цели</div>
+                  <div className="text-[24px] font-bold leading-none mt-2">
                     {nutritionSummary.daysOnTarget}/{nutritionSummary.daysLogged}
                   </div>
-                  <div className="text-[11px] text-muted">дней</div>
+                  <div className="text-[11px] text-muted mt-1">дней</div>
                 </div>
               </div>
 
-              <div className="card h-64">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={nutritionDays}
-                    margin={{ top: 8, right: 8, bottom: 0, left: -18 }}
-                  >
-                    <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-                    <XAxis dataKey="label" stroke="var(--muted)" fontSize={11} />
-                    <YAxis stroke="var(--muted)" fontSize={11} />
-                    <ReferenceLine y={kcalGoal} stroke="var(--accent)" strokeDasharray="4 4" />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: 'var(--surface-2)',
-                        border: '1px solid var(--border)',
-                        borderRadius: 12,
-                        color: 'var(--text)',
-                        fontSize: 12,
-                      }}
-                    />
-                    <Bar dataKey="kcal" name="Калории" fill="var(--accent)" radius={[6, 6, 0, 0]} maxBarSize={18} />
-                  </BarChart>
-                </ResponsiveContainer>
+              <div className="card !p-4">
+                <h2 className="section-title mb-2">Калории за 14 дней</h2>
+                <div className="h-60 -mx-1">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={nutritionDays} margin={{ top: 8, right: 8, bottom: 0, left: -22 }}>
+                      <CartesianGrid stroke="rgba(255,255,255,0.055)" vertical={false} />
+                      <XAxis dataKey="label" {...axisProps} minTickGap={20} />
+                      <YAxis {...axisProps} width={44} />
+                      <ReferenceLine y={kcalGoal} stroke="var(--accent)" strokeDasharray="4 4" />
+                      <Tooltip contentStyle={chartTooltip} cursor={{ fill: 'rgba(255,255,255,0.04)' }} />
+                      <Bar
+                        dataKey="kcal"
+                        name="Калории"
+                        fill="var(--accent)"
+                        radius={[6, 6, 2, 2]}
+                        maxBarSize={16}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                <p className="text-[11px] text-muted mt-2 leading-relaxed">
+                  Пунктир на графике — цель {kcalGoal} ккал.
+                </p>
               </div>
-              <p className="text-[11px] text-muted">
-                Калории за последние 14 дней. Пунктир на графике — цель {kcalGoal} ккал.
-              </p>
             </>
           )}
         </div>

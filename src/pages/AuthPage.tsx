@@ -77,78 +77,146 @@ export function AuthPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-6 pt-safe pb-safe page-enter">
-      <div className="w-full max-w-sm space-y-6">
-        <div className="text-center space-y-2">
-          <div className="logo-mark w-16 h-16 rounded-[22px] mx-auto flex items-center justify-center font-extrabold tracking-wider text-xl text-accent">
-            AGV
+    <div className="min-h-[100dvh] flex flex-col justify-center px-5 pt-safe pb-safe page-enter">
+      <div className="w-full max-w-sm mx-auto space-y-7 py-8">
+        <div className="space-y-6">
+          <div className="flex items-center gap-3">
+            <div className="logo-mark w-12 h-12 rounded-2xl flex items-center justify-center font-extrabold tracking-widest text-[15px] text-accent">
+              AGV
+            </div>
+            <div className="leading-tight">
+              <div className="text-[15px] font-bold">AGV HEALTH</div>
+              <div className="text-xs text-muted">Тренировки · Питание · Вес</div>
+            </div>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight">AGV HEALTH</h1>
-          <p className="text-sm text-muted">Тренировки, питание и вес</p>
-        </div>
-
-        {!isSupabaseConfigured && (
-          <div className="card border-danger text-sm space-y-1">
-            <p className="font-semibold">База ещё не подключена</p>
-            <p className="text-muted">
-              Заполни <span className="text-text">.env.local</span> значениями{' '}
-              <span className="text-text">VITE_SUPABASE_URL</span> и{' '}
-              <span className="text-text">VITE_SUPABASE_PUBLISHABLE_KEY</span>.
+          <div className="space-y-2">
+            <h1 className="text-[32px] font-bold leading-[1.08]">
+              {isSignUp ? 'Создай аккаунт' : 'С возвращением'}
+            </h1>
+            <p className="text-[15px] text-muted leading-relaxed">
+              {isSignUp
+                ? 'Пара шагов — и можно вести дневник питания, тренировки и прогресс.'
+                : 'Войди, чтобы продолжить вести дневник, тренировки и вес.'}
             </p>
           </div>
-        )}
+        </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="card space-y-3">
-          <input
-            className="field"
-            type="email"
-            autoComplete="email"
-            required
-            placeholder="Электронная почта"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-          <input
-            className="field"
-            type="password"
-            autoComplete={isSignUp ? 'new-password' : 'current-password'}
-            minLength={6}
-            required
-            placeholder="Пароль (минимум 6 символов)"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
+        <div className="segmented grid-cols-2" role="tablist" aria-label="Вход или регистрация">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!isSignUp}
+            className={`segmented-item ${!isSignUp ? 'segmented-item-active' : ''}`}
+            onClick={() => {
+              setIsSignUp(false);
+              setError(null);
+              setMessage(null);
+            }}
+          >
+            Вход
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isSignUp}
+            className={`segmented-item ${isSignUp ? 'segmented-item-active' : ''}`}
+            onClick={() => {
+              setIsSignUp(true);
+              setError(null);
+              setMessage(null);
+            }}
+          >
+            Регистрация
+          </button>
+        </div>
 
-          {error && <p className="text-sm text-danger">{error}</p>}
-          {message && <p className="text-sm text-ok">{message}</p>}
+        <form onSubmit={(e) => void handleSubmit(e)} className="card space-y-4">
+          {!isSupabaseConfigured && (
+            <div
+              className="rounded-2xl border px-3.5 py-3 text-[13px] space-y-1"
+              style={{ borderColor: 'rgba(255, 93, 93, 0.32)', background: 'rgba(255, 93, 93, 0.08)' }}
+            >
+              <p className="font-semibold text-text">База ещё не подключена</p>
+              <p className="text-muted leading-relaxed">
+                Заполни <span className="text-text">.env.local</span> значениями{' '}
+                <span className="text-text">VITE_SUPABASE_URL</span> и{' '}
+                <span className="text-text">VITE_SUPABASE_PUBLISHABLE_KEY</span>.
+              </p>
+            </div>
+          )}
 
-          <button type="submit" className="btn-primary w-full" disabled={busy || !isSupabaseConfigured}>
+          <label className="block space-y-1.5">
+            <span className="text-xs font-semibold text-muted">Почта</span>
+            <input
+              className="field"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              required
+              placeholder="name@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </label>
+
+          <label className="block space-y-1.5">
+            <span className="text-xs font-semibold text-muted">
+              {isSignUp ? 'Пароль — минимум 6 символов' : 'Пароль'}
+            </span>
+            <input
+              className="field"
+              type="password"
+              autoComplete={isSignUp ? 'new-password' : 'current-password'}
+              minLength={6}
+              required
+              placeholder="••••••••"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </label>
+
+          {error && (
+            <p
+              role="alert"
+              className="rounded-2xl border px-3.5 py-3 text-[13px] leading-relaxed text-danger"
+              style={{ borderColor: 'rgba(255, 93, 93, 0.32)', background: 'rgba(255, 93, 93, 0.08)' }}
+            >
+              {error}
+            </p>
+          )}
+          {message && (
+            <p
+              role="status"
+              className="rounded-2xl border px-3.5 py-3 text-[13px] leading-relaxed text-ok"
+              style={{ borderColor: 'rgba(61, 220, 132, 0.32)', background: 'rgba(61, 220, 132, 0.08)' }}
+            >
+              {message}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            className="btn-primary w-full"
+            disabled={busy || !isSupabaseConfigured}
+          >
             {busy ? 'Подожди...' : isSignUp ? 'Создать аккаунт' : 'Войти'}
           </button>
 
           {!isSignUp && (
             <button
               type="button"
-              className="w-full min-h-[44px] text-sm text-muted"
+              className="btn-ghost w-full"
               disabled={busy || sendingReset || !isSupabaseConfigured}
               onClick={() => void sendReset()}
             >
               {sendingReset ? 'Отправляю письмо...' : 'Забыли пароль?'}
             </button>
           )}
-
-          <button
-            type="button"
-            className="w-full min-h-[44px] text-sm text-muted"
-            onClick={() => {
-              setIsSignUp((v) => !v);
-              setError(null);
-              setMessage(null);
-            }}
-          >
-            {isSignUp ? 'Уже есть аккаунт? Войти' : 'Нет аккаунта? Зарегистрироваться'}
-          </button>
         </form>
+
+        <p className="text-center text-xs text-faint leading-relaxed">
+          Данные видны только тебе — вход по почте и паролю.
+        </p>
       </div>
     </div>
   );

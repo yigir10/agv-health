@@ -61,25 +61,39 @@ interface SettingsSectionProps {
 
 function SettingsSection({ id, title, open, onToggle, children }: SettingsSectionProps) {
   return (
-    <section className="card !p-0 overflow-hidden">
+    <section
+      className={`rounded-[22px] border overflow-hidden transition-colors ${
+        open ? 'border-border-strong' : 'border-border'
+      }`}
+      style={{
+        backgroundColor: 'var(--surface)',
+        backgroundImage: 'linear-gradient(180deg, var(--surface-sheen), transparent 52%)',
+        boxShadow: 'var(--shadow-card)',
+      }}
+    >
       <button
         type="button"
         onClick={() => onToggle(id)}
         aria-expanded={open}
         aria-controls={`settings-section-${id}`}
-        className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-2 text-left"
+        className="w-full min-h-[56px] pl-4 pr-3 py-3 flex items-center justify-between gap-3 text-left"
       >
-        <span className="text-sm font-semibold">{title}</span>
-        <ChevronDown
-          className={`w-4 h-4 text-muted shrink-0 transition-transform duration-200 ${
-            open ? 'rotate-180' : ''
+        <span className="text-[15px] font-semibold">{title}</span>
+        <span
+          className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+            open ? 'bg-accent text-accent-fg' : 'bg-surface-2 text-muted'
           }`}
-        />
+        >
+          <ChevronDown
+            className={`w-4 h-4 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+            strokeWidth={2.4}
+          />
+        </span>
       </button>
       {open && (
         <div
           id={`settings-section-${id}`}
-          className="px-4 pb-4 pt-3 space-y-3 border-t border-border"
+          className="px-4 pb-4 pt-3.5 space-y-3 border-t border-border"
         >
           {children}
         </div>
@@ -490,17 +504,12 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   };
 
   return (
-    <div className="max-w-lg mx-auto px-4 pt-4 pb-10 pt-safe space-y-3 page-enter">
-      <header className="flex items-center gap-3">
-        <button
-          type="button"
-          onClick={onBack}
-          className="w-11 h-11 rounded-xl bg-surface border border-border flex items-center justify-center"
-          aria-label="Назад"
-        >
+    <div className="max-w-lg mx-auto px-4 pt-4 pb-12 pt-safe space-y-2.5 page-enter">
+      <header className="flex items-center gap-3 pb-2">
+        <button type="button" onClick={onBack} className="icon-btn" aria-label="Назад">
           <ArrowLeft className="w-5 h-5" />
         </button>
-        <h1 className="text-xl font-bold">Настройки</h1>
+        <h1 className="text-[26px] font-bold leading-tight">Настройки</h1>
       </header>
 
       {/* Профиль */}
@@ -695,11 +704,25 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
                 }`}
               >
                 <span
-                  className="w-6 h-6 rounded-full border border-border"
+                  className={`w-6 h-6 rounded-full border ${
+                    active ? 'border-accent' : 'border-border'
+                  }`}
                   style={{ backgroundColor: t.swatch }}
                 />
-                <span className="text-[10px] text-muted truncate w-full text-center">
-                  {t.label}
+                <span
+                  className={`text-[10px] font-medium leading-none whitespace-nowrap ${
+                    active ? 'text-text' : 'text-muted'
+                  }`}
+                >
+                  {t.id === 'mono'
+                    ? 'Моно'
+                    : t.id === 'blue'
+                      ? 'Синий'
+                      : t.id === 'lime'
+                        ? 'Лайм'
+                        : t.id === 'orange'
+                          ? 'Оранж'
+                          : 'Фиолет'}
                 </span>
               </button>
             );
@@ -1010,7 +1033,8 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       {/* Выход */}
       <button
         type="button"
-        className="btn-secondary w-full text-danger border-danger/40"
+        className="btn-secondary w-full !text-danger"
+        style={{ borderColor: 'rgba(255, 93, 93, 0.28)', backgroundColor: 'rgba(255, 93, 93, 0.06)' }}
         onClick={() => void signOut()}
       >
         <LogOut className="w-4 h-4" /> Выйти из аккаунта

@@ -175,6 +175,21 @@ export async function insertFoodLogs(
   return 'queued';
 }
 
+/** Убирает из офлайн-очередей отложенные записи пользователя и его черновик тренировки. */
+export function clearUserOfflineData(userId: string): void {
+  const workouts = readJson<QueuedWorkout[]>(WORKOUT_QUEUE_KEY, []).filter(
+    (w) => w.user_id !== userId,
+  );
+  const weights = readJson<QueuedWeight[]>(WEIGHT_QUEUE_KEY, []).filter(
+    (w) => w.user_id !== userId,
+  );
+  const foods = readJson<QueuedFood[]>(FOOD_QUEUE_KEY, []).filter((f) => f.user_id !== userId);
+  writeJson(WORKOUT_QUEUE_KEY, workouts);
+  writeJson(WEIGHT_QUEUE_KEY, weights);
+  writeJson(FOOD_QUEUE_KEY, foods);
+  clearActiveDraft(userId);
+}
+
 export function getQueueCount(userId?: string): number {
   const wq = readJson<QueuedWorkout[]>(WORKOUT_QUEUE_KEY, []);
   const weightq = readJson<QueuedWeight[]>(WEIGHT_QUEUE_KEY, []);

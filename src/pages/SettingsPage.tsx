@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronDown, Download, LogOut, Plus, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Download, LogOut, Plus, Trash2, Upload, X } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useApp } from '../context/AppContext';
 import {
@@ -12,6 +12,7 @@ import {
 } from '../lib/aiFood';
 import { exportAllDataJSON, exportWeightAndFoodCSV, importAllDataJSON } from '../lib/exportData';
 import { parseNum, round1 } from '../lib/numbers';
+import { deleteAllUserData } from '../lib/resetData';
 import { cachedFetch } from '../lib/offlineCache';
 import {
   currentTimezone,
@@ -49,7 +50,8 @@ type SectionId =
   | 'ai'
   | 'exercises'
   | 'foods'
-  | 'backup';
+  | 'backup'
+  | 'reset';
 
 interface SettingsSectionProps {
   id: SectionId;
@@ -181,6 +183,8 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const [exporting, setExporting] = useState<'json' | 'csv' | null>(null);
   const [addingExercise, setAddingExercise] = useState(false);
   const [deletingExerciseId, setDeletingExerciseId] = useState<string | null>(null);
+  const [resetting, setResetting] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [deletingFoodId, setDeletingFoodId] = useState<string | null>(null);
   const [openSection, setOpenSection] = useState<SectionId | null>(null);
   const toggleSection = (id: SectionId) =>
@@ -447,6 +451,29 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       showToast('Продукт удалён', 'info');
     } finally {
       setDeletingFoodId(null);
+    }
+  };
+
+  const clearAllData = async () => {
+    if (!user || resetting) return;
+    if (!navigator.onLine) {
+      showToast('Нужен интернет, чтобы удалить данные', 'error');
+      return;
+    }
+    setResetting(true);
+    try {
+      await deleteAllUserData(user.id);
+      setResetConfirmOpen(false);
+      setOpenSection(null);
+      await loadRefs();
+      showToast('Все записи удалены — можно начинать с чистого листа', 'ok');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Не удалось удалить данные. Попробуй ещё раз.',
+        'error',
+      );
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -1030,6 +1057,23 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         </label>
       </SettingsSection>
 
+      {/* Очистка данных */}
+      <SettingsSection id="reset" title="Начать с чистого листа" open={openSection === 'reset'} onToggle={toggleSection}>
+        <p className="text-xs text-muted leading-relaxed">
+          Удаляет дневник еды, вес, тренировки и подходы, шаблоны и расписание, свои продукты и
+          добавленные упражнения, чат с Кочем и его память. Профиль, цели, тема и настройки ИИ
+          останутся.
+        </p>
+        <button
+          type="button"
+          className="btn-secondary w-full !text-danger"
+          style={{ borderColor: 'rgba(255, 93, 93, 0.28)', backgroundColor: 'rgba(255, 93, 93, 0.06)' }}
+          onClick={() => setResetConfirmOpen(true)}
+        >
+          <Trash2 className="w-4 h-4" /> Удалить все записи
+        </button>
+      </SettingsSection>
+
       {/* Выход */}
       <button
         type="button"
@@ -1039,6 +1083,84 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       >
         <LogOut className="w-4 h-4" /> Выйти из аккаунта
       </button>
+
+      {resetConfirmOpen && (
+        <div
+          className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !resetting) setResetConfirmOpen(false);
+          }}
+        >
+          <div
+            className="sheet-panel w-full max-w-lg pb-safe"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reset-title"
+          >
+            <div className="sheet-handle" />
+            <div className="px-5 pt-4 pb-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-danger">
+                    Осторожно
+                  </p>
+                  <h2 id="reset-title" className="text-xl font-bold leading-tight mt-0.5">
+                    Удалить все записи?
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setResetConfirmOpen(false)}
+                  disabled={resetting}
+                  className="icon-btn-soft shrink-0"
+                  aria-label="Закрыть"
+                >
+                  <X className="w-[18px] h-[18px]" />
+                </button>
+              </div>
+              <div
+                className="rounded-2xl border p-3.5 space-y-2 text-sm leading-relaxed"
+                style={{
+                  borderColor: 'rgba(255, 93, 93, 0.28)',
+                  backgroundColor: 'rgba(255, 93, 93, 0.06)',
+                }}
+              >
+                <p>
+                  Будут удалены: дневник еды, вес, тренировки и подходы, шаблоны и расписание, свои
+                  продукты и добавленные упражнения, чат с Кочем и его память.
+                </p>
+                <p className="text-text-soft">
+                  Профиль, цели, тема и настройки ИИ останутся. Отменить удаление нельзя — если
+                  нужно, сначала скачай резервную копию.
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className="btn-secondary flex-1"
+                  disabled={resetting}
+                  onClick={() => setResetConfirmOpen(false)}
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary flex-[1.4]"
+                  style={{
+                    backgroundColor: 'var(--danger)',
+                    color: '#fff',
+                    boxShadow: '0 10px 24px -14px rgba(255, 93, 93, 0.7)',
+                  }}
+                  disabled={resetting}
+                  onClick={() => void clearAllData()}
+                >
+                  {resetting ? 'Удаляю…' : 'Удалить навсегда'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

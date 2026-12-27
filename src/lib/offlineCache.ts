@@ -40,6 +40,21 @@ export function removeCache(userId: string, name: string): void {
   }
 }
 
+/** Удаляет весь локальный кэш данных пользователя. */
+export function clearUserCache(userId: string): void {
+  try {
+    const prefix = `${PREFIX}${userId}_`;
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(prefix)) keys.push(key);
+    }
+    keys.forEach((key) => localStorage.removeItem(key));
+  } catch {
+    // ignore
+  }
+}
+
 export interface CachedResult<T> {
   data: T | null;
   fromCache: boolean;

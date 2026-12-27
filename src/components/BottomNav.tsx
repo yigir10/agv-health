@@ -29,7 +29,7 @@ export function BottomNav({ activeTab, onChange }: BottomNavProps) {
                 onClick={() => onChange('coach')}
                 aria-label="Коч"
                 aria-current={active ? 'page' : undefined}
-                className="relative flex flex-col items-center justify-center gap-0.5 pb-1 h-full min-h-[48px]"
+                className="relative flex flex-col items-center justify-center h-full min-h-[48px]"
               >
                 <span
                   className={`w-11 h-11 rounded-full flex items-center justify-center bg-accent text-accent-fg transition-transform duration-200 ${
@@ -40,14 +40,7 @@ export function BottomNav({ activeTab, onChange }: BottomNavProps) {
                       '0 0 0 3px rgba(10, 10, 11, 0.92), 0 8px 20px -8px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.28)',
                   }}
                 >
-                  <Sparkles className="w-[18px] h-[18px]" strokeWidth={active ? 2.4 : 2} />
-                </span>
-                <span
-                  className={`text-[10px] leading-none transition-colors ${
-                    active ? 'text-accent font-semibold' : 'text-muted font-medium'
-                  }`}
-                >
-                  Коч
+                  <Sparkles className="w-[19px] h-[19px]" strokeWidth={active ? 2.4 : 2} />
                 </span>
               </button>
             );

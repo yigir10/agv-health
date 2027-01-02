@@ -549,6 +549,31 @@ alter table public.profiles add column if not exists height_cm numeric(5,1);
 alter table public.profiles add column if not exists goal text;
 alter table public.profiles add column if not exists target_weight_kg numeric(5,2);
 
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'profiles_sex_check') then
+    alter table public.profiles
+      add constraint profiles_sex_check check (sex is null or sex in ('male', 'female'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'profiles_age_check') then
+    alter table public.profiles
+      add constraint profiles_age_check check (age is null or age between 10 and 120);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'profiles_height_cm_check') then
+    alter table public.profiles
+      add constraint profiles_height_cm_check check (height_cm is null or height_cm between 80 and 250);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'profiles_goal_check') then
+    alter table public.profiles
+      add constraint profiles_goal_check check (goal is null or goal in ('lose', 'maintain', 'gain'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'profiles_target_weight_kg_check') then
+    alter table public.profiles
+      add constraint profiles_target_weight_kg_check check (target_weight_kg is null or target_weight_kg between 20 and 350);
+  end if;
+end;
+$$;
+
 -- 11. Оффлайн и напоминания (этап 10, идемпотентно)
 -- Время напоминаний в часовом поясе пользователя (profiles.timezone, IANA-зона).
 alter table public.profiles add column if not exists reminder_workout_time time;
@@ -583,6 +608,57 @@ create index if not exists idx_push_subscriptions_user on public.push_subscripti
 alter table public.push_subscriptions enable row level security;
 revoke all on table public.push_subscriptions from public, anon, authenticated;
 grant select, insert, update, delete on table public.push_subscriptions to service_role;
+
+-- 12. Вода и замеры тела (этап 21, идемпотентно)
+alter table public.profiles add column if not exists water_goal_ml integer not null default 2000;
+alter table public.profiles add column if not exists reminder_water_time time;
+alter table public.profiles add column if not exists reminder_water_last_sent date;
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'profiles_water_goal_ml_check') then
+    alter table public.profiles
+      add constraint profiles_water_goal_ml_check check (water_goal_ml between 0 and 10000);
+  end if;
+end;
+$$;
+
+create table if not exists public.water_logs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  log_date date not null,
+  amount_ml integer not null check (amount_ml between 1 and 5000),
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_water_logs_user_date on public.water_logs(user_id, log_date desc);
+alter table public.water_logs enable row level security;
+revoke all on table public.water_logs from public, anon;
+grant select, insert, update, delete on table public.water_logs to authenticated;
+grant select on table public.water_logs to service_role;
+drop policy if exists "water_logs_own" on public.water_logs;
+create policy "water_logs_own" on public.water_logs
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create table if not exists public.body_measurements (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  log_date date not null,
+  waist_cm numeric(5,1) check (waist_cm is null or waist_cm between 20 and 250),
+  chest_cm numeric(5,1) check (chest_cm is null or chest_cm between 20 and 250),
+  hips_cm numeric(5,1) check (hips_cm is null or hips_cm between 20 and 250),
+  arm_cm numeric(5,1) check (arm_cm is null or arm_cm between 10 and 100),
+  thigh_cm numeric(5,1) check (thigh_cm is null or thigh_cm between 15 and 150),
+  created_at timestamptz not null default now(),
+  unique (user_id, log_date)
+);
+create index if not exists idx_body_measurements_user_date on public.body_measurements(user_id, log_date desc);
+alter table public.body_measurements enable row level security;
+revoke all on table public.body_measurements from public, anon;
+grant select, insert, update, delete on table public.body_measurements to authenticated;
+grant select on table public.body_measurements to service_role;
+drop policy if exists "body_measurements_own" on public.body_measurements;
+create policy "body_measurements_own" on public.body_measurements
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
 -- Проверка напоминаний каждые 15 минут через pg_cron + pg_net.
 -- Если расширения недоступны — включи их в Supabase: Database -> Extensions (pg_cron, pg_net)

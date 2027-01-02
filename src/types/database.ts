@@ -24,10 +24,33 @@ export interface Profile {
   target_weight_kg: number | null;
   reminder_workout_time: string | null;
   reminder_weigh_time: string | null;
+  reminder_water_time?: string | null;
+  water_goal_ml?: number;
   timezone: string | null;
   reminder_workout_last_sent: string | null;
   reminder_weigh_last_sent: string | null;
+  reminder_water_last_sent?: string | null;
   updated_at: string;
+}
+
+export interface WaterLog {
+  id: string;
+  user_id: string;
+  log_date: string;
+  amount_ml: number;
+  created_at: string;
+}
+
+export interface BodyMeasurement {
+  id: string;
+  user_id: string;
+  log_date: string;
+  waist_cm: number | null;
+  chest_cm: number | null;
+  hips_cm: number | null;
+  arm_cm: number | null;
+  thigh_cm: number | null;
+  created_at: string;
 }
 
 export interface Exercise {

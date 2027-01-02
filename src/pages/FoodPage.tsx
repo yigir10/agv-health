@@ -13,7 +13,7 @@ import {
   todayISO,
 } from '../lib/dates';
 import { fmtNum, parseNum, round1, safeUUID } from '../lib/numbers';
-import { cachedFetch } from '../lib/offlineCache';
+import { cachedFetch, saveCache } from '../lib/offlineCache';
 import {
   getQueuedFoods,
   insertFoodLogs,
@@ -220,12 +220,21 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
       showToast('Не удалось удалить запись', 'error');
       return;
     }
-    setLogs((prev) => prev.filter((x) => x.id !== id));
+    setLogs((prev) => {
+      const next = prev.filter((x) => x.id !== id);
+      saveCache(user.id, `food_logs_${date}`, next.filter((x) => !queuedIds.has(x.id)));
+      return next;
+    });
   };
 
   const saveEditedGrams = async (entry: FoodLog) => {
     if (!user) return;
-    const newGrams = Math.max(1, parseNum(editGrams));
+    const rawGrams = parseNum(editGrams);
+    if (!Number.isFinite(rawGrams) || rawGrams <= 0) {
+      showToast('Введи корректный вес порции в граммах', 'info');
+      return;
+    }
+    const newGrams = rawGrams;
     const ratio = newGrams / Math.max(1, Number(entry.grams));
     const updated = {
       grams: round1(newGrams),
@@ -256,7 +265,11 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
       return;
     }
     setEditingId(null);
-    setLogs((prev) => prev.map((x) => (x.id === entry.id ? { ...x, ...updated } : x)));
+    setLogs((prev) => {
+      const next = prev.map((x) => (x.id === entry.id ? { ...x, ...updated } : x));
+      saveCache(user.id, `food_logs_${date}`, next.filter((x) => !queuedIds.has(x.id)));
+      return next;
+    });
   };
 
   const copyMealFromDate = async (meal: MealType, sourceDate: string, silent = false) => {
@@ -554,6 +567,14 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
                           >
                             Ок
                           </button>
+                          <button
+                            type="button"
+                            className="icon-btn-soft !w-11 !h-11 shrink-0"
+                            onClick={() => setEditingId(null)}
+                            aria-label="Отмена"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
                         </div>
                       ) : (
                         <div className="flex items-center justify-between gap-2">
@@ -632,7 +653,6 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
                   type="date"
                   className="field w-full"
                   value={copySourceDate}
-                  max={date}
                   onChange={(e) => setCopySourceDate(e.target.value)}
                 />
               </label>
@@ -686,6 +706,7 @@ export function FoodPage({ quickAdd = false, onQuickAddHandled }: FoodPageProps)
           onSaved={() => {
             setSheetMeal(null);
             void loadLogs();
+            void loadQuickFoods();
           }}
         />
       )}

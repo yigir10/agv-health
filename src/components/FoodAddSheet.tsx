@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import { fileToCompressedBase64, parseFoodWithAI } from '../lib/aiFood';
 import { MEAL_LABELS, MEAL_ORDER } from '../lib/dates';
 import { fmtNum, parseNum, round1, safeUUID } from '../lib/numbers';
+import { fetchAllUserFoods } from '../lib/foods';
 import { cachedFetch, readCache } from '../lib/offlineCache';
 import { insertFoodLogs, type QueuedFood } from '../lib/offlineQueue';
 import { lookupBarcodeOFF } from '../lib/openFoodFacts';
@@ -111,13 +112,7 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
     if (!user) return;
     let cancelled = false;
     void cachedFetch<FoodItem[]>(user.id, 'foods_catalog', () =>
-      supabase
-        .from('foods')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('is_favorite', { ascending: false })
-        .order('last_used_at', { ascending: false })
-        .limit(50),
+      fetchAllUserFoods(user.id, 'recent'),
     ).then(({ data }) => {
       if (!cancelled && data) setFoods(data);
     });
@@ -131,9 +126,22 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
   );
 
   const toggleFavorite = async (food: FoodItem) => {
+    if (!user) return;
+    if (!navigator.onLine) {
+      showToast('Для изменения избранного нужен интернет', 'info');
+      return;
+    }
     const next = !food.is_favorite;
     setFoods((prev) => prev.map((x) => (x.id === food.id ? { ...x, is_favorite: next } : x)));
-    await supabase.from('foods').update({ is_favorite: next }).eq('id', food.id);
+    const { error } = await supabase
+      .from('foods')
+      .update({ is_favorite: next })
+      .eq('id', food.id)
+      .eq('user_id', user.id);
+    if (error) {
+      setFoods((prev) => prev.map((x) => (x.id === food.id ? { ...x, is_favorite: !next } : x)));
+      showToast('Не удалось обновить избранное', 'error');
+    }
   };
 
   const logSelectedFood = async () => {
@@ -250,6 +258,7 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
 
   const handleLabelPhoto = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file || !missingBarcode) return;
     setBusy(true);
     try {
@@ -349,6 +358,16 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
 
   const saveAiItems = async (alsoSaveToCatalog: boolean) => {
     if (!user || !aiItems || aiItems.length === 0) return;
+    for (const it of aiItems) {
+      if (!it.name.trim()) {
+        showToast('Укажи название для каждой позиции', 'info');
+        return;
+      }
+      if (parseNum(it.gramsText) <= 0) {
+        showToast(`Укажи граммы для «${it.name.trim()}»`, 'info');
+        return;
+      }
+    }
     const parsedItems = aiItems.map(editItemToParsed);
     setBusy(true);
     try {
@@ -995,6 +1014,9 @@ export function FoodAddSheet({ logDate, initialMeal, onClose, onSaved }: FoodAdd
                       />
                     </label>
                   </div>
+                  <p className="text-[11px] text-muted leading-snug">
+                    Укажи калории и БЖУ <span className="text-text-soft font-medium">за всю порцию ({Math.max(0, round1(parseNum(manualGrams))) || 0} г)</span>.
+                  </p>
                   <div className="grid grid-cols-3 gap-2.5">
                     <label className="block space-y-1.5">
                       <span className="text-xs font-semibold text-protein">Белки (г)</span>

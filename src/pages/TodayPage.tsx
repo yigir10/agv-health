@@ -1,4 +1,4 @@
-import { CalendarDays, Check, ChevronRight, Dumbbell, Play, Plus, Scale, Settings } from 'lucide-react';
+import { CalendarDays, Check, ChevronRight, Droplets, Dumbbell, Play, Plus, Scale, Settings } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
@@ -15,7 +15,7 @@ import {
   removeQueuedWeight,
 } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
-import type { AppTab, FoodLog, WeightLog } from '../types/database';
+import type { AppTab, FoodLog, WaterLog, WeightLog } from '../types/database';
 
 interface TodayPageProps {
   onNavigate: (tab: AppTab) => void;
@@ -34,7 +34,13 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
   useEffect(() => {
     const refreshLocal = () => {
       const next = todayISO();
-      setToday((prev) => (prev === next ? prev : next));
+      setToday((prev) => {
+        if (prev !== next) {
+          setWeightDate((wd) => (wd === prev ? next : wd));
+          return next;
+        }
+        return prev;
+      });
       setActiveDraftName(loadActiveDraft(user?.id)?.name ?? null);
     };
     const id = window.setInterval(refreshLocal, 60_000);
@@ -56,6 +62,8 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
   const [weekDoneDays, setWeekDoneDays] = useState<Set<number>>(() => new Set());
   const [weekPlanDays, setWeekPlanDays] = useState<Set<number>>(() => new Set());
   const [showWeightDate, setShowWeightDate] = useState(false);
+  const [waterLogs, setWaterLogs] = useState<WaterLog[]>([]);
+  const [savingWater, setSavingWater] = useState(false);
 
   const weekStart = addDaysISO(today, -(getWeekdayISO(today) - 1));
   const loadData = useCallback(async () => {
@@ -68,7 +76,7 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
     const weekStartIso = new Date(`${weekStart}T00:00:00`).toISOString();
     const weekEndIso = new Date(`${weekEnd}T00:00:00`).toISOString();
 
-    const [foodRes, workoutRes, weightHistRes, weekWorkoutsRes, scheduleRes] = await Promise.all([
+    const [foodRes, workoutRes, weightHistRes, weekWorkoutsRes, scheduleRes, waterRes] = await Promise.all([
       cachedFetch<Array<Pick<FoodLog, 'id' | 'kcal' | 'protein' | 'fat' | 'carbs'>>>(
         user.id,
         `today_food_${today}`,
@@ -113,7 +121,17 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
             .select('weekday, template_id')
             .eq('user_id', user.id),
       ),
+      cachedFetch<WaterLog[]>(user.id, `today_water_${today}`, () =>
+        supabase
+          .from('water_logs')
+          .select('*')
+          .eq('user_id', user.id)
+          .eq('log_date', today)
+          .order('created_at', { ascending: true }),
+      ),
     ]);
+
+    if (waterRes.data) setWaterLogs(waterRes.data);
 
     const queuedFoods = getQueuedFoods(user.id, today);
     const queuedFoodIds = new Set(queuedFoods.map((f) => f.id));
@@ -195,6 +213,7 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
           .eq('user_id', user.id)
           .eq('weekday', getWeekdayISO(today))
           .maybeSingle(),
+      { cacheNull: true },
     );
     const planTemplateId = planRes.data?.template_id ?? null;
     if (planTemplateId) {
@@ -229,13 +248,17 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
         setWeightInput(String(queued.weight_kg));
         return;
       }
-      const res = await cachedFetch<{ weight_kg: number }>(user.id, `weight_day_${weightDate}`, () =>
-        supabase
-          .from('weight_logs')
-          .select('weight_kg')
-          .eq('user_id', user.id)
-          .eq('log_date', weightDate)
-          .maybeSingle(),
+      const res = await cachedFetch<{ weight_kg: number } | null>(
+        user.id,
+        `weight_day_${weightDate}`,
+        () =>
+          supabase
+            .from('weight_logs')
+            .select('weight_kg')
+            .eq('user_id', user.id)
+            .eq('log_date', weightDate)
+            .maybeSingle(),
+        { cacheNull: true },
       );
       if (cancelled) return;
       if (res.data) {
@@ -291,6 +314,7 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
       cacheSavedWeight();
       setSavingWeight(false);
       showToast('Нет сети — вес сохранён в очередь', 'info');
+      void loadData();
       void syncNow();
       return;
     }
@@ -308,13 +332,74 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
       enqueueWeight({ user_id: user.id, log_date: weightDate, weight_kg: val });
       cacheSavedWeight();
       showToast('Сохранено локально, отправим позже', 'info');
+      void loadData();
       void syncNow();
     } else {
       cacheSavedWeight();
       await refreshProfile();
+      void loadData();
       showToast('Вес сохранён', 'ok');
     }
   };
+
+  const addWater = async (amountMl: number) => {
+    if (!user || savingWater) return;
+    if (!navigator.onLine) {
+      showToast('Для записи воды нужен интернет', 'info');
+      return;
+    }
+    setSavingWater(true);
+    try {
+      const { data, error } = await supabase
+        .from('water_logs')
+        .insert({ user_id: user.id, log_date: today, amount_ml: amountMl })
+        .select('*')
+        .single();
+      if (error || !data) {
+        showToast('Не удалось записать воду', 'error');
+        return;
+      }
+      setWaterLogs((prev) => {
+        const next = [...prev, data as WaterLog];
+        saveCache(user.id, `today_water_${today}`, next);
+        return next;
+      });
+    } finally {
+      setSavingWater(false);
+    }
+  };
+
+  const undoLastWater = async () => {
+    if (!user || savingWater || waterLogs.length === 0) return;
+    if (!navigator.onLine) {
+      showToast('Для отмены записи воды нужен интернет', 'info');
+      return;
+    }
+    const last = waterLogs[waterLogs.length - 1];
+    setSavingWater(true);
+    try {
+      const { error } = await supabase
+        .from('water_logs')
+        .delete()
+        .eq('id', last.id)
+        .eq('user_id', user.id);
+      if (error) {
+        showToast('Не удалось удалить запись воды', 'error');
+        return;
+      }
+      setWaterLogs((prev) => {
+        const next = prev.filter((x) => x.id !== last.id);
+        saveCache(user.id, `today_water_${today}`, next);
+        return next;
+      });
+    } finally {
+      setSavingWater(false);
+    }
+  };
+
+  const waterTotal = waterLogs.reduce((s, r) => s + Number(r.amount_ml), 0);
+  const waterGoal = profile?.water_goal_ml ?? 2000;
+  const waterPct = waterGoal > 0 ? Math.min(100, Math.round((waterTotal / waterGoal) * 100)) : 0;
 
   const kcalGoal = profile?.kcal_goal ?? 2200;
   const pGoal = profile?.protein_goal ?? 150;
@@ -357,6 +442,24 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
       </header>
 
       <SyncBanner />
+
+      {profile && !profile.display_name && !profile.height_cm && !profile.goal && (
+        <section className="card !p-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold">Заполни профиль и цели</p>
+            <p className="text-xs text-muted mt-0.5 leading-snug">
+              Так Коч и графики точнее подстроятся под тебя.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn-secondary shrink-0 px-3 text-xs"
+            onClick={onOpenSettings}
+          >
+            Открыть
+          </button>
+        </section>
+      )}
 
       {/* Питание — главный прибор дня */}
       <section className="card space-y-4">
@@ -532,6 +635,57 @@ export function TodayPage({ onNavigate, onOpenSettings, onAddFood }: TodayPagePr
             {showWeightDate ? 'Скрыть выбор даты' : 'Записать вес за другую дату'}
           </button>
         )}
+      </section>
+
+      {/* Вода */}
+      <section className="card space-y-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-accent-soft flex items-center justify-center text-accent">
+              <Droplets className="w-[18px] h-[18px]" strokeWidth={2.2} />
+            </span>
+            <span className="text-[15px] font-semibold">Вода</span>
+          </div>
+          <span className="text-[17px] font-bold tabular-nums leading-none">
+            {waterTotal}
+            {waterGoal > 0 && (
+              <span className="text-xs font-medium text-muted ml-1">/ {waterGoal} мл</span>
+            )}
+            {waterGoal === 0 && <span className="text-xs font-medium text-muted ml-1">мл</span>}
+          </span>
+        </div>
+        {waterGoal > 0 && (
+          <div className="h-1.5 rounded-full bg-surface-3 overflow-hidden">
+            <div className="bar-fill h-full bg-protein" style={{ width: `${waterPct}%` }} />
+          </div>
+        )}
+        <div className="flex gap-2">
+          <button
+            type="button"
+            disabled={savingWater}
+            className="btn-secondary flex-1 text-sm tabular-nums"
+            onClick={() => void addWater(250)}
+          >
+            +250 мл
+          </button>
+          <button
+            type="button"
+            disabled={savingWater}
+            className="btn-secondary flex-1 text-sm tabular-nums"
+            onClick={() => void addWater(500)}
+          >
+            +500 мл
+          </button>
+          <button
+            type="button"
+            disabled={savingWater || waterLogs.length === 0}
+            className="btn-ghost shrink-0 px-3 text-xs"
+            onClick={() => void undoLastWater()}
+            aria-label="Убрать последнюю запись воды"
+          >
+            Отмена
+          </button>
+        </div>
       </section>
 
       {/* Тренировка */}

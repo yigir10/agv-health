@@ -8,6 +8,27 @@ function isNetworkAuthError(err: { name?: string; message?: string } | null | un
   return /fetch|network|offline|timeout|abort|econn|enotfound/.test(text);
 }
 
+function translateAuthError(err: { name?: string; message?: string } | null | undefined): string {
+  if (isNetworkAuthError(err)) return NETWORK_ERROR;
+  const msg = (err?.message ?? '').toLowerCase();
+  if (msg.includes('already registered') || msg.includes('already exists')) {
+    return 'Эта почта уже зарегистрирована. Попробуй войти или восстановить пароль.';
+  }
+  if (msg.includes('invalid email') || msg.includes('unable to validate email')) {
+    return 'Некорректный адрес почты.';
+  }
+  if (msg.includes('password should be at least') || msg.includes('weak password')) {
+    return 'Пароль слишком простой — нужно минимум 6 символов.';
+  }
+  if (msg.includes('rate limit') || msg.includes('too many requests')) {
+    return 'Слишком много попыток. Подожди пару минут и попробуй снова.';
+  }
+  if (msg.includes('email not confirmed')) {
+    return 'Сначала подтверди почту по ссылке из письма.';
+  }
+  return 'Не удалось выполнить запрос. Проверь данные и попробуй ещё раз.';
+}
+
 export function AuthPage() {
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState('');
@@ -32,7 +53,11 @@ export function AuthPage() {
         redirectTo: window.location.origin,
       });
       if (err) {
-        setError('Не удалось отправить письмо для восстановления.');
+        setError(
+          isNetworkAuthError(err)
+            ? NETWORK_ERROR
+            : translateAuthError(err),
+        );
       } else {
         setMessage('Письмо для восстановления пароля отправлено. Открой ссылку из письма на этом устройстве.');
       }
@@ -56,7 +81,7 @@ export function AuthPage() {
           password,
         });
         if (err) {
-          setError(isNetworkAuthError(err) ? NETWORK_ERROR : err.message);
+          setError(translateAuthError(err));
         } else {
           setMessage('Готово! Если включено подтверждение почты — перейди по ссылке в письме.');
         }

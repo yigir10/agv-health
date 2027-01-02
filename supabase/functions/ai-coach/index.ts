@@ -48,7 +48,22 @@ interface ProfileRow {
   height_cm: number | null;
   goal: string | null;
   target_weight_kg: number | null;
+  water_goal_ml?: number | null;
   timezone?: string | null;
+}
+
+interface WaterRow {
+  log_date: string;
+  amount_ml: number;
+}
+
+interface MeasurementRow {
+  log_date: string;
+  waist_cm: number | null;
+  chest_cm: number | null;
+  hips_cm: number | null;
+  arm_cm: number | null;
+  thigh_cm: number | null;
 }
 
 interface WeightRow {
@@ -264,7 +279,7 @@ async function callGemini(
   history: ChatMessage[],
   search = false,
 ): Promise<ProviderCallResult> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const contents = history.map((m) => ({
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: m.content }],
@@ -393,7 +408,7 @@ async function callAnthropic(
 ): Promise<ProviderCallResult> {
   const body: Record<string, unknown> = {
     model,
-    max_tokens: 1500,
+    max_tokens: 2500,
     system: systemPrompt,
     messages: history.map((m) => ({ role: m.role, content: m.content })),
   };
@@ -494,6 +509,7 @@ function asString(value: unknown): string {
 function buildContext(input: {
   today: string;
   threeDaysAgo: string;
+  timeZone: string | null | undefined;
   profile: ProfileRow | null;
   weights: WeightRow[];
   foods: FoodRow[];
@@ -503,6 +519,8 @@ function buildContext(input: {
   templates: TemplateRow[];
   items: TemplateItemRow[];
   schedule: ScheduleRow[];
+  waterLogs: WaterRow[];
+  measurements: MeasurementRow[];
 }): string {
   const lines: string[] = [];
   lines.push(`Сегодня: ${input.today}`);
@@ -532,11 +550,10 @@ function buildContext(input: {
 
   if (input.weights.length > 0) {
     lines.push(
-      'Вес (новые сверху): ' +
+      `Вес (последние ${input.weights.length}, новые сверху): ` +
         input.weights
-          .slice(0, 14)
-          .map((w) => `${w.log_date}: ${Number(w.weight_kg)} кг`)
-          .join('; '),
+          .map((w) => `${w.log_date}:${Number(w.weight_kg)}`)
+          .join(', '),
     );
   } else {
     lines.push('Вес пока не записан.');
@@ -587,7 +604,7 @@ function buildContext(input: {
       const parts = [...byEx.entries()].map(
         ([id, arr]) => `${exName.get(id) ?? 'Упражнение'} [${arr.join(', ')}]`,
       );
-      lines.push(`- ${w.finished_at.slice(0, 10)} ${w.name}: ${parts.join('; ') || 'без подходов'}`);
+      lines.push(`- ${getLocalDateForTimestamp(w.finished_at, input.timeZone)} ${w.name}: ${parts.join('; ') || 'без подходов'}`);
     }
   } else {
     lines.push('Тренировок пока нет.');
@@ -615,17 +632,43 @@ function buildContext(input: {
     }
   }
 
+  if (input.waterLogs.length > 0) {
+    const todayMl = input.waterLogs
+      .filter((w) => w.log_date === input.today)
+      .reduce((s, w) => s + Number(w.amount_ml), 0);
+    lines.push(
+      `Вода сегодня: ${todayMl} мл` +
+        (p?.water_goal_ml ? ` (цель ${p.water_goal_ml} мл)` : '') +
+        '.',
+    );
+  }
+
+  if (input.measurements.length > 0) {
+    const latest = input.measurements[0];
+    const mParts: string[] = [];
+    if (latest.waist_cm != null) mParts.push(`талия ${latest.waist_cm} см`);
+    if (latest.chest_cm != null) mParts.push(`грудь ${latest.chest_cm} см`);
+    if (latest.hips_cm != null) mParts.push(`бёдра ${latest.hips_cm} см`);
+    if (latest.arm_cm != null) mParts.push(`рука ${latest.arm_cm} см`);
+    if (latest.thigh_cm != null) mParts.push(`бедро ${latest.thigh_cm} см`);
+    if (mParts.length > 0) {
+      lines.push(`Последние замеры (${latest.log_date}): ${mParts.join(', ')}.`);
+    }
+  }
+
   return lines.join('\n');
 }
 
-function getLocalToday(timeZone: string | null | undefined): string {
+function getLocalDateForTimestamp(isoTs: string, timeZone: string | null | undefined): string {
+  const dt = new Date(isoTs);
+  if (Number.isNaN(dt.getTime())) return isoTs.slice(0, 10);
   const formatIn = (tz: string): string => {
     const parts = new Intl.DateTimeFormat('en-GB', {
       timeZone: tz,
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
-    }).formatToParts(new Date());
+    }).formatToParts(dt);
     const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
     return `${get('year')}-${get('month')}-${get('day')}`;
   };
@@ -634,10 +677,14 @@ function getLocalToday(timeZone: string | null | undefined): string {
     try {
       return formatIn(zone);
     } catch {
-      // некорректный часовой пояс — используем UTC
+      // fallback UTC
     }
   }
   return formatIn('UTC');
+}
+
+function getLocalToday(timeZone: string | null | undefined): string {
+  return getLocalDateForTimestamp(new Date().toISOString(), timeZone);
 }
 
 function addDaysISO(iso: string, delta: number): string {
@@ -767,7 +814,7 @@ Deno.serve(async (req) => {
     const monthAgo = addDaysISO(today, -29);
     const threeDaysAgo = addDaysISO(today, -2);
 
-    const [weightsRes, foodsRes, workoutsRes, exercisesRes, templatesRes, itemsRes, scheduleRes, historyRes, memoriesRes] =
+    const [weightsRes, foodsRes, workoutsRes, exercisesRes, templatesRes, itemsRes, scheduleRes, historyRes, memoriesRes, waterRes, measRes] =
       await Promise.all([
         adminClient
           .from('weight_logs')
@@ -815,6 +862,18 @@ Deno.serve(async (req) => {
           .eq('user_id', userData.user.id)
           .order('created_at', { ascending: true })
           .limit(50),
+        adminClient
+          .from('water_logs')
+          .select('log_date, amount_ml')
+          .eq('user_id', userData.user.id)
+          .gte('log_date', addDaysISO(today, -6))
+          .limit(200),
+        adminClient
+          .from('body_measurements')
+          .select('log_date, waist_cm, chest_cm, hips_cm, arm_cm, thigh_cm')
+          .eq('user_id', userData.user.id)
+          .order('log_date', { ascending: false })
+          .limit(5),
       ]);
 
     const workouts = (workoutsRes.data ?? []) as WorkoutRow[];
@@ -841,6 +900,7 @@ Deno.serve(async (req) => {
     const contextText = buildContext({
       today,
       threeDaysAgo,
+      timeZone: profileRow?.timezone,
       profile: profileRow,
       weights: (weightsRes.data ?? []) as WeightRow[],
       foods: (foodsRes.data ?? []) as FoodRow[],
@@ -850,6 +910,8 @@ Deno.serve(async (req) => {
       templates: (templatesRes.data ?? []) as TemplateRow[],
       items: (itemsRes.data ?? []) as TemplateItemRow[],
       schedule: (scheduleRes.data ?? []) as ScheduleRow[],
+      waterLogs: (waterRes.data ?? []) as WaterRow[],
+      measurements: (measRes.data ?? []) as MeasurementRow[],
     });
 
     const history = normalizeHistory(((historyRes.data ?? []) as ChatMessage[]).slice().reverse());
@@ -898,11 +960,27 @@ Deno.serve(async (req) => {
     try {
       parsed = parseAiJson(rawResult.text) as typeof parsed;
     } catch {
-      const retryPrompt = `${systemPrompt}\n\nВерни только валидный JSON-объект без markdown.`;
+      // Если при веб-поиске модель вернула обычный текст вместо JSON —
+      // вторым шагом (БЕЗ поиска, со строгим JSON) превращаем её ответ в JSON,
+      // чтобы не потерять текст, actions и память.
+      const formatHistory: ChatMessage[] = [
+        ...history,
+        {
+          role: 'user',
+          content: `Преобразуй следующий черновик ответа в строго валидный JSON по формату системы (сохранив все факты и необходимые actions/memory_add/memory_remove):\n\n${rawResult.text.slice(0, 4000)}`,
+        },
+      ];
       try {
-        rawResult = await requestAi(provider, apiKey, model, retryPrompt, history, true);
-        totalTokens += rawResult.tokens;
-        parsed = parseAiJson(rawResult.text) as typeof parsed;
+        const retryResult = await requestAi(
+          provider,
+          apiKey,
+          model,
+          `${systemPrompt}\n\nВерни СТРОГО валидный JSON-объект без markdown и без пояснений вне JSON.`,
+          formatHistory,
+          false,
+        );
+        totalTokens += retryResult.tokens;
+        parsed = parseAiJson(retryResult.text) as typeof parsed;
       } catch {
         parsed = null;
       }
@@ -931,24 +1009,35 @@ Deno.serve(async (req) => {
     }
 
     if (memoryRemove.length > 0) {
+      // Безопасное удаление памяти: удаляем по id только точное совпадение
+      // либо единственную подходящую запись для достаточно длинной фразы (≥ 8 символов),
+      // чтобы короткое слово вроде «вес» или «не» не стёрло лишние факты.
       for (const raw of memoryRemove) {
-        const needle = raw.trim().toLowerCase();
+        const needle = raw.replace(/\s+/g, ' ').trim().toLowerCase();
         if (!needle) continue;
-        try {
-          const escaped = needle
-            .replace(/\\/g, '\\\\')
-            .replace(/%/g, '\\%')
-            .replace(/_/g, '\\_');
-          const { error: delErr } = await adminClient
-            .from('coach_memories')
-            .delete()
-            .eq('user_id', userData.user.id)
-            .ilike('content', `%${escaped}%`);
-          if (delErr) {
-            console.error('ai-coach: memory remove failed:', delErr.message);
+        const exactMatches = memories.filter(
+          (m) => m.content.replace(/\s+/g, ' ').trim().toLowerCase() === needle,
+        );
+        const partialMatches =
+          exactMatches.length === 0 && needle.length >= 8
+            ? memories.filter((m) =>
+                m.content.replace(/\s+/g, ' ').trim().toLowerCase().includes(needle),
+              )
+            : [];
+        const targets = exactMatches.length > 0 ? exactMatches : partialMatches.length === 1 ? partialMatches : [];
+        for (const target of targets) {
+          try {
+            const { error: delErr } = await adminClient
+              .from('coach_memories')
+              .delete()
+              .eq('user_id', userData.user.id)
+              .eq('id', target.id);
+            if (delErr) {
+              console.error('ai-coach: memory remove failed:', delErr.message);
+            }
+          } catch (e) {
+            console.error('ai-coach: memory remove failed:', e);
           }
-        } catch (e) {
-          console.error('ai-coach: memory remove failed:', e);
         }
       }
     }

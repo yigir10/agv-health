@@ -12,7 +12,8 @@ function triggerDownload(filename: string, content: string, mime: string): void 
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  // Отложенное освобождение ссылки: на iOS Safari мгновенный revokeObjectURL может прервать скачивание
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 function csvCell(value: unknown): string {
@@ -71,6 +72,8 @@ export async function exportAllDataJSON(userId: string): Promise<void> {
     schedule,
     memories,
     messages,
+    waterLogs,
+    measurements,
     aiStatus,
   ] = await Promise.all([
     supabase.from('profiles').select('*').eq('user_id', userId).maybeSingle(),
@@ -85,6 +88,8 @@ export async function exportAllDataJSON(userId: string): Promise<void> {
     fetchAllRows<Record<string, unknown>>('workout_schedule', userId, 'расписание'),
     fetchAllRows<Record<string, unknown>>('coach_memories', userId, 'память коуча'),
     fetchAllRows<Record<string, unknown>>('coach_messages', userId, 'сообщения коуча'),
+    fetchAllRows<Record<string, unknown>>('water_logs', userId, 'воду').catch(() => []),
+    fetchAllRows<Record<string, unknown>>('body_measurements', userId, 'замеры тела').catch(() => []),
     loadAiSettingsStatus().catch(() => null),
   ]);
 
@@ -105,6 +110,8 @@ export async function exportAllDataJSON(userId: string): Promise<void> {
     workout_schedule: schedule,
     coach_memories: memories,
     coach_messages: messages,
+    water_logs: waterLogs,
+    body_measurements: measurements,
     ai_settings: aiStatus,
   };
 
@@ -130,6 +137,9 @@ export async function exportWeightAndFoodCSV(userId: string): Promise<void> {
     '\uFEFF' + weightRows.join('\n'),
     'text/csv;charset=utf-8',
   );
+
+  // Пауза между двумя файлами, чтобы iOS Safari не заблокировал второе скачивание
+  await new Promise<void>((resolve) => window.setTimeout(resolve, 600));
 
   const foodRows = [
     ['date', 'meal_type', 'name', 'grams', 'kcal', 'protein', 'fat', 'carbs'].join(','),
@@ -173,6 +183,8 @@ const PROFILE_ALLOWED_FIELDS = [
   'height_cm',
   'goal',
   'target_weight_kg',
+  'water_goal_ml',
+  'reminder_water_time',
 ] as const;
 
 const AI_PROVIDERS: AiProvider[] = ['gemini', 'openai', 'anthropic'];
@@ -200,6 +212,8 @@ const REQUIRED_IMPORT_FIELDS: Record<string, string[]> = {
   workout_schedule: ['weekday', 'template_id'],
   coach_memories: ['id', 'content'],
   coach_messages: ['id', 'role', 'content'],
+  water_logs: ['id', 'log_date', 'amount_ml'],
+  body_measurements: ['log_date'],
 };
 
 function validateImportRows(data: Row): void {
@@ -325,6 +339,36 @@ export async function importAllDataJSON(
     if (error) throw new Error(`Не удалось импортировать ${table}: ${error.message}. ${partialNote(table)}`);
     imported += rows.length;
     tables.push(table);
+  }
+
+  // water_logs: обычная таблица с id
+  const waterRows = toObjectRows(data.water_logs).map((r) => ({ ...r, user_id: userId }));
+  if (waterRows.length > 0) {
+    const { error } = await supabase.from('water_logs').upsert(waterRows);
+    if (error) throw new Error(`Не удалось импортировать water_logs: ${error.message}. ${partialNote('water_logs')}`);
+    imported += waterRows.length;
+    tables.push('water_logs');
+  }
+
+  // body_measurements: уникальность (user_id, log_date)
+  const measRows = toObjectRows(data.body_measurements).map((r) => ({
+    user_id: userId,
+    log_date: r.log_date,
+    waist_cm: r.waist_cm ?? null,
+    chest_cm: r.chest_cm ?? null,
+    hips_cm: r.hips_cm ?? null,
+    arm_cm: r.arm_cm ?? null,
+    thigh_cm: r.thigh_cm ?? null,
+  }));
+  if (measRows.length > 0) {
+    const { error } = await supabase
+      .from('body_measurements')
+      .upsert(measRows, { onConflict: 'user_id,log_date' });
+    if (error) {
+      throw new Error(`Не удалось импортировать body_measurements: ${error.message}. ${partialNote('body_measurements')}`);
+    }
+    imported += measRows.length;
+    tables.push('body_measurements');
   }
 
   // Настройки ИИ: только provider/model, ключи никогда не импортируем

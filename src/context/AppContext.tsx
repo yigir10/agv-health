@@ -133,12 +133,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPendingSync(uid ? getQueueCount(uid) : 0);
       return;
     }
-    const { synced, remaining } = await flushOfflineQueue(uid);
+    const { synced, dropped, remaining } = await flushOfflineQueue(uid);
     setPendingSync(remaining);
     if (synced > 0) {
       setDataVersion((v) => v + 1);
       await refreshProfile();
-      showToast(`Синхронизировано записей: ${synced}`, 'ok');
+      showToast(
+        dropped > 0
+          ? `Синхронизировано: ${synced}. Отброшено с ошибкой: ${dropped}`
+          : `Синхронизировано записей: ${synced}`,
+        dropped > 0 ? 'info' : 'ok',
+      );
+    } else if (dropped > 0) {
+      showToast(`Не удалось отправить ${dropped} записей из очереди (ошибка данных)`, 'error');
     }
   }, [session?.user?.id, showToast, refreshProfile]);
 

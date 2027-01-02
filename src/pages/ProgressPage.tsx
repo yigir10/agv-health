@@ -22,7 +22,7 @@ import {
   todayISO,
 } from '../lib/dates';
 import { fmtNum, parseNum, round1 } from '../lib/numbers';
-import { cachedFetch } from '../lib/offlineCache';
+import { cachedFetch, saveCache } from '../lib/offlineCache';
 import {
   enqueueWeight,
   getQueuedFoods,
@@ -31,9 +31,19 @@ import {
   removeQueuedWeight,
 } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
-import type { Exercise, FoodLog, WeightLog, Workout, WorkoutSet } from '../types/database';
+import type { BodyMeasurement, Exercise, FoodLog, WeightLog, Workout, WorkoutSet } from '../types/database';
 
-type ProgressMode = 'weight' | 'exercises' | 'nutrition';
+type ProgressMode = 'weight' | 'exercises' | 'nutrition' | 'measurements';
+type MeasurementField = 'waist_cm' | 'chest_cm' | 'hips_cm' | 'arm_cm' | 'thigh_cm';
+
+const MEASUREMENT_LABELS: Record<MeasurementField, string> = {
+  waist_cm: 'Талия',
+  chest_cm: 'Грудь',
+  hips_cm: 'Бёдра',
+  arm_cm: 'Рука',
+  thigh_cm: 'Бедро',
+};
+const MEASUREMENT_KEYS: MeasurementField[] = ['waist_cm', 'chest_cm', 'hips_cm', 'arm_cm', 'thigh_cm'];
 type RangeDays = 30 | 90 | 365 | 0;
 
 function daysBetweenISO(a: string, b: string): number {
@@ -80,6 +90,17 @@ export function ProgressPage() {
   const [editWeightDate, setEditWeightDate] = useState('');
   const [editWeightValue, setEditWeightValue] = useState('');
   const [savingWeightEdit, setSavingWeightEdit] = useState(false);
+  const [weightHistoryLimit, setWeightHistoryLimit] = useState(30);
+  const [showGoalLine, setShowGoalLine] = useState(true);
+  const [measurements, setMeasurements] = useState<BodyMeasurement[]>([]);
+  const [measField, setMeasField] = useState<MeasurementField>('waist_cm');
+  const [measDate, setMeasDate] = useState(() => todayISO());
+  const [measWaist, setMeasWaist] = useState('');
+  const [measChest, setMeasChest] = useState('');
+  const [measHips, setMeasHips] = useState('');
+  const [measArm, setMeasArm] = useState('');
+  const [measThigh, setMeasThigh] = useState('');
+  const [savingMeas, setSavingMeas] = useState(false);
 
   const deltaTone = (delta: number | null): string => {
     if (delta === null || Math.abs(delta) <= 0.05) return 'text-muted';
@@ -92,7 +113,7 @@ export function ProgressPage() {
   const loadData = useCallback(async () => {
     if (!user) return;
     const cutoff30 = addDaysISO(todayISO(), -29);
-    const [wRes, exRes, sRes, foodRes, workoutRes] = await Promise.all([
+    const [wRes, exRes, sRes, foodRes, workoutRes, measRes] = await Promise.all([
       cachedFetch<WeightLog[]>(user.id, 'progress_weights', () =>
         supabase.from('weight_logs').select('*').eq('user_id', user.id).order('log_date'),
       ),
@@ -134,7 +155,16 @@ export function ProgressPage() {
           .order('finished_at', { ascending: false })
           .limit(60),
       ),
+      cachedFetch<BodyMeasurement[]>(user.id, 'progress_measurements', () =>
+        supabase
+          .from('body_measurements')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('log_date', { ascending: true }),
+      ),
     ]);
+
+    if (measRes.data) setMeasurements(measRes.data);
 
     const queuedWeights = getQueuedWeights(user.id);
     if (wRes.data || queuedWeights.length > 0) {
@@ -238,6 +268,10 @@ export function ProgressPage() {
       void syncNow();
       return;
     }
+    if (!navigator.onLine) {
+      showToast('Для удаления записи нужен интернет', 'info');
+      return;
+    }
     const { error } = await supabase
       .from('weight_logs')
       .delete()
@@ -247,7 +281,12 @@ export function ProgressPage() {
       showToast('Не удалось удалить запись веса', 'error');
       return;
     }
-    setWeights((prev) => prev.filter((x) => x.id !== w.id));
+    setWeights((prev) => {
+      const next = prev.filter((x) => x.id !== w.id);
+      saveCache(user.id, 'progress_weights', next.filter((x) => !x.id.startsWith('queued-')));
+      return next;
+    });
+    saveCache(user.id, `weight_day_${w.log_date}`, null);
     await refreshProfile();
   };
 
@@ -262,6 +301,36 @@ export function ProgressPage() {
       showToast('Выбери дату', 'info');
       return;
     }
+    const applyLocalWeight = (queued: boolean) => {
+      const item: WeightLog = {
+        id: queued ? `queued-${newWeightDate}` : `local-${newWeightDate}`,
+        user_id: user.id,
+        log_date: newWeightDate,
+        weight_kg: val,
+        created_at: new Date().toISOString(),
+      };
+      setWeights((prev) => {
+        const next = [...prev.filter((x) => x.log_date !== newWeightDate), item].sort((a, b) =>
+          a.log_date.localeCompare(b.log_date),
+        );
+        if (!queued) {
+          saveCache(user.id, 'progress_weights', next.filter((x) => !x.id.startsWith('queued-')));
+        }
+        return next;
+      });
+      saveCache(user.id, `weight_day_${newWeightDate}`, { weight_kg: val });
+      setNewWeight('');
+    };
+
+    if (!navigator.onLine) {
+      removeQueuedWeight(user.id, newWeightDate);
+      enqueueWeight({ user_id: user.id, log_date: newWeightDate, weight_kg: val });
+      applyLocalWeight(true);
+      showToast('Нет сети — вес сохранён в очередь', 'info');
+      void syncNow();
+      return;
+    }
+
     setAddingWeight(true);
     const { error } = await supabase
       .from('weight_logs')
@@ -271,10 +340,14 @@ export function ProgressPage() {
       );
     setAddingWeight(false);
     if (error) {
-      showToast('Не удалось сохранить вес', 'error');
+      removeQueuedWeight(user.id, newWeightDate);
+      enqueueWeight({ user_id: user.id, log_date: newWeightDate, weight_kg: val });
+      applyLocalWeight(true);
+      showToast('Сохранено локально, отправим позже', 'info');
+      void syncNow();
       return;
     }
-    setNewWeight('');
+    applyLocalWeight(false);
     showToast('Вес сохранён', 'ok');
     await refreshProfile();
     void loadData();
@@ -319,6 +392,10 @@ export function ProgressPage() {
       void syncNow();
       return;
     }
+    if (!navigator.onLine) {
+      showToast('Для изменения этой записи нужен интернет', 'info');
+      return;
+    }
     setSavingWeightEdit(true);
     const { error } = await supabase
       .from('weight_logs')
@@ -330,11 +407,17 @@ export function ProgressPage() {
       showToast('Не удалось сохранить запись веса', 'error');
       return;
     }
-    setWeights((prev) =>
-      prev
+    setWeights((prev) => {
+      const next = prev
         .map((x) => (x.id === w.id ? { ...x, log_date: editWeightDate, weight_kg: val } : x))
-        .sort((a, b) => a.log_date.localeCompare(b.log_date)),
-    );
+        .sort((a, b) => a.log_date.localeCompare(b.log_date));
+      saveCache(user.id, 'progress_weights', next.filter((x) => !x.id.startsWith('queued-')));
+      return next;
+    });
+    if (editWeightDate !== w.log_date) {
+      saveCache(user.id, `weight_day_${w.log_date}`, null);
+    }
+    saveCache(user.id, `weight_day_${editWeightDate}`, { weight_kg: val });
     setEditWeightId(null);
     showToast('Запись веса сохранена', 'ok');
     await refreshProfile();
@@ -544,16 +627,115 @@ export function ProgressPage() {
     const volumeLast7 = sets
       .filter((s) => localDay(s.created_at) >= weekCutoff)
       .reduce((sum, s) => sum + Number(s.weight) * Number(s.reps), 0);
-    const daysSet = new Set(workouts.map((w) => localDay(w.finished_at)));
-    let streak = 0;
-    let cursor = todayISO();
-    if (!daysSet.has(cursor)) cursor = addDaysISO(cursor, -1);
-    while (daysSet.has(cursor)) {
-      streak += 1;
-      cursor = addDaysISO(cursor, -1);
+    // Серия активных недель подряд (не сбрасывается в обычные дни отдыха)
+    const weekStarts = new Set(
+      workouts.map((w) => {
+        const day = localDay(w.finished_at);
+        return addDaysISO(day, -(getWeekdayISO(day) - 1));
+      }),
+    );
+    let weekStreak = 0;
+    let cursor = addDaysISO(todayISO(), -(getWeekdayISO(todayISO()) - 1));
+    if (!weekStarts.has(cursor)) cursor = addDaysISO(cursor, -7);
+    while (weekStarts.has(cursor)) {
+      weekStreak += 1;
+      cursor = addDaysISO(cursor, -7);
     }
-    return { workoutsLast7, volumeLast7: Math.round(volumeLast7), streak };
+    return { workoutsLast7, volumeLast7: Math.round(volumeLast7), weekStreak };
   }, [workouts, sets]);
+
+  const saveMeasurement = async () => {
+    if (!user || savingMeas) return;
+    if (!navigator.onLine) {
+      showToast('Для сохранения замеров нужен интернет', 'info');
+      return;
+    }
+    const optNum = (raw: string, min: number, max: number): number | null => {
+      if (!raw.trim()) return null;
+      const n = round1(parseNum(raw));
+      if (n < min || n > max) return null;
+      return n;
+    };
+    const row = {
+      user_id: user.id,
+      log_date: measDate || todayISO(),
+      waist_cm: optNum(measWaist, 20, 250),
+      chest_cm: optNum(measChest, 20, 250),
+      hips_cm: optNum(measHips, 20, 250),
+      arm_cm: optNum(measArm, 10, 100),
+      thigh_cm: optNum(measThigh, 15, 150),
+    };
+    if (
+      row.waist_cm == null &&
+      row.chest_cm == null &&
+      row.hips_cm == null &&
+      row.arm_cm == null &&
+      row.thigh_cm == null
+    ) {
+      showToast('Заполни хотя бы один замер', 'info');
+      return;
+    }
+    setSavingMeas(true);
+    try {
+      const { data, error } = await supabase
+        .from('body_measurements')
+        .upsert(row, { onConflict: 'user_id,log_date' })
+        .select('*')
+        .single();
+      if (error || !data) {
+        showToast('Не удалось сохранить замеры', 'error');
+        return;
+      }
+      setMeasurements((prev) => {
+        const saved = data as BodyMeasurement;
+        const next = [...prev.filter((m) => m.log_date !== saved.log_date), saved].sort((a, b) =>
+          a.log_date.localeCompare(b.log_date),
+        );
+        saveCache(user.id, 'progress_measurements', next);
+        return next;
+      });
+      setMeasWaist('');
+      setMeasChest('');
+      setMeasHips('');
+      setMeasArm('');
+      setMeasThigh('');
+      showToast('Замеры сохранены', 'ok');
+    } finally {
+      setSavingMeas(false);
+    }
+  };
+
+  const deleteMeasurement = async (id: string) => {
+    if (!user) return;
+    if (!window.confirm('Удалить запись замеров?')) return;
+    if (!navigator.onLine) {
+      showToast('Для удаления замеров нужен интернет', 'info');
+      return;
+    }
+    const { error } = await supabase
+      .from('body_measurements')
+      .delete()
+      .eq('id', id)
+      .eq('user_id', user.id);
+    if (error) {
+      showToast('Не удалось удалить замеры', 'error');
+      return;
+    }
+    setMeasurements((prev) => {
+      const next = prev.filter((m) => m.id !== id);
+      saveCache(user.id, 'progress_measurements', next);
+      return next;
+    });
+  };
+
+  const measurementPoints = useMemo(() => {
+    return measurements
+      .filter((m) => m[measField] != null)
+      .map((m) => ({
+        label: formatShortDate(m.log_date),
+        value: Number(m[measField]),
+      }));
+  }, [measurements, measField]);
 
   const chartTooltip = {
     backgroundColor: 'var(--surface-2)',
@@ -573,12 +755,13 @@ export function ProgressPage() {
 
       <SyncBanner />
 
-      <div className="segmented grid-cols-3" role="tablist" aria-label="Раздел прогресса">
+      <div className="segmented grid-cols-4" role="tablist" aria-label="Раздел прогресса">
         {(
           [
-            { id: 'weight', label: 'Вес тела' },
-            { id: 'exercises', label: 'Упражнения' },
-            { id: 'nutrition', label: 'Питание' },
+            { id: 'weight', label: 'Вес' },
+            { id: 'exercises', label: 'Зал' },
+            { id: 'nutrition', label: 'Еда' },
+            { id: 'measurements', label: 'Замеры' },
           ] as Array<{ id: ProgressMode; label: string }>
         ).map((t) => (
           <button
@@ -690,8 +873,14 @@ export function ProgressPage() {
                     <YAxis
                       {...axisProps}
                       domain={[
-                        (dataMin: number) => Math.floor(Math.min(dataMin, targetWeight ?? dataMin) - 2),
-                        'auto',
+                        (dataMin: number) =>
+                          showGoalLine && targetWeight != null
+                            ? Math.floor(Math.min(dataMin, targetWeight) - 2)
+                            : Math.floor(dataMin - 1),
+                        (dataMax: number) =>
+                          showGoalLine && targetWeight != null
+                            ? Math.ceil(Math.max(dataMax, targetWeight) + 2)
+                            : Math.ceil(dataMax + 1),
                       ]}
                       width={44}
                     />
@@ -715,7 +904,7 @@ export function ProgressPage() {
                       dot={false}
                       activeDot={{ r: 4, fill: 'var(--accent)', stroke: 'var(--bg)', strokeWidth: 2 }}
                     />
-                    {targetWeight != null && (
+                    {showGoalLine && targetWeight != null && (
                       <ReferenceLine
                         y={targetWeight}
                         stroke="var(--ok)"
@@ -734,9 +923,18 @@ export function ProgressPage() {
               </div>
             )}
             {targetWeight != null && filteredTrend.length > 0 && (
-              <p className="text-[11px] text-muted mt-2 leading-relaxed">
-                Пунктир — желаемый вес {fmtNum(targetWeight)} кг.
-              </p>
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <p className="text-[11px] text-muted leading-relaxed">
+                  Пунктир — цель {fmtNum(targetWeight)} кг.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowGoalLine((v) => !v)}
+                  className="min-h-[36px] px-2.5 rounded-xl border border-border bg-surface-2 text-[11px] font-medium text-text-soft shrink-0"
+                >
+                  {showGoalLine ? 'Масштаб крупно' : 'Показать с целью'}
+                </button>
+              </div>
             )}
           </div>
 
@@ -812,8 +1010,8 @@ export function ProgressPage() {
           {weights.length > 0 && (
             <section className="card space-y-1">
               <h2 className="section-title mb-2">История записей</h2>
-              <div className="divide-y divide-border max-h-72 overflow-y-auto -mx-1 px-1">
-                {[...weights].reverse().slice(0, 30).map((w) => (
+              <div className="divide-y divide-border max-h-80 overflow-y-auto -mx-1 px-1">
+                {[...weights].reverse().slice(0, weightHistoryLimit).map((w) => (
                   <div key={w.id} className="py-1.5 tabular-nums">
                     {editWeightId === w.id ? (
                       <div className="space-y-2 py-1">
@@ -888,6 +1086,15 @@ export function ProgressPage() {
                   </div>
                 ))}
               </div>
+              {weights.length > weightHistoryLimit && (
+                <button
+                  type="button"
+                  className="btn-secondary w-full mt-2 text-sm"
+                  onClick={() => setWeightHistoryLimit((n) => n + 30)}
+                >
+                  Показать ещё (осталось {weights.length - weightHistoryLimit})
+                </button>
+              )}
             </section>
           )}
         </div>
@@ -906,8 +1113,8 @@ export function ProgressPage() {
             </div>
             <div className="card !p-3.5">
               <div className="text-[11px] text-muted leading-snug">Серия</div>
-              <div className="text-[24px] font-bold leading-none mt-2">{trainingSummary.streak}</div>
-              <div className="text-[11px] text-muted mt-1">дней подряд</div>
+              <div className="text-[24px] font-bold leading-none mt-2">{trainingSummary.weekStreak}</div>
+              <div className="text-[11px] text-muted mt-1">нед. подряд</div>
             </div>
           </div>
 
@@ -1021,7 +1228,7 @@ export function ProgressPage() {
             </>
           )}
         </div>
-      ) : (
+      ) : mode === 'nutrition' ? (
         <div className="space-y-4">
           {foodLogs.length === 0 ? (
             <div className="card text-center py-10 space-y-3">
@@ -1082,9 +1289,129 @@ export function ProgressPage() {
                   </ResponsiveContainer>
                 </div>
                 <p className="text-[11px] text-muted mt-2 leading-relaxed">
-                  Пунктир на графике — цель {kcalGoal} ккал.
+                  Пунктир на графике — цель {kcalGoal} ккал. «В цели» считаются дни в коридоре 85–110% от нормы.
                 </p>
               </div>
+            </>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <section className="card space-y-3">
+            <h2 className="section-title">Записать замеры (см)</h2>
+            <input
+              type="date"
+              className="field"
+              value={measDate}
+              max={todayISO()}
+              onChange={(e) => setMeasDate(e.target.value || todayISO())}
+              aria-label="Дата замеров"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <label className="text-xs text-muted">
+                Талия
+                <input className="field tabular-nums mt-1" inputMode="decimal" placeholder="см" value={measWaist} onChange={(e) => setMeasWaist(e.target.value)} />
+              </label>
+              <label className="text-xs text-muted">
+                Грудь
+                <input className="field tabular-nums mt-1" inputMode="decimal" placeholder="см" value={measChest} onChange={(e) => setMeasChest(e.target.value)} />
+              </label>
+              <label className="text-xs text-muted">
+                Бёдра
+                <input className="field tabular-nums mt-1" inputMode="decimal" placeholder="см" value={measHips} onChange={(e) => setMeasHips(e.target.value)} />
+              </label>
+              <label className="text-xs text-muted">
+                Рука
+                <input className="field tabular-nums mt-1" inputMode="decimal" placeholder="см" value={measArm} onChange={(e) => setMeasArm(e.target.value)} />
+              </label>
+            </div>
+            <label className="text-xs text-muted block">
+              Бедро
+              <input className="field tabular-nums mt-1" inputMode="decimal" placeholder="см" value={measThigh} onChange={(e) => setMeasThigh(e.target.value)} />
+            </label>
+            <button
+              type="button"
+              className="btn-primary w-full"
+              disabled={savingMeas}
+              onClick={() => void saveMeasurement()}
+            >
+              {savingMeas ? 'Сохраняю...' : 'Сохранить замеры'}
+            </button>
+          </section>
+
+          {measurements.length > 0 && (
+            <>
+              <div className="flex gap-1.5 overflow-x-auto no-scrollbar -mx-4 px-4">
+                {MEASUREMENT_KEYS.map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setMeasField(key)}
+                    className={`chip ${measField === key ? 'chip-active' : ''}`}
+                  >
+                    {MEASUREMENT_LABELS[key]}
+                  </button>
+                ))}
+              </div>
+
+              <div className="card !p-4">
+                <h2 className="section-title mb-2">{MEASUREMENT_LABELS[measField]}, см</h2>
+                {measurementPoints.length === 0 ? (
+                  <p className="text-sm text-muted py-6 text-center">Нет записей для этого замера.</p>
+                ) : (
+                  <div className="h-52 -mx-1">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={measurementPoints} margin={{ top: 8, right: 8, bottom: 0, left: -22 }}>
+                        <defs>
+                          <linearGradient id="measAreaFill" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.3} />
+                            <stop offset="100%" stopColor="var(--accent)" stopOpacity={0} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid stroke="rgba(255,255,255,0.055)" vertical={false} />
+                        <XAxis dataKey="label" {...axisProps} minTickGap={24} />
+                        <YAxis {...axisProps} domain={['auto', 'auto']} width={44} />
+                        <Tooltip contentStyle={chartTooltip} cursor={{ stroke: 'var(--border-strong)' }} />
+                        <Area
+                          type="monotone"
+                          dataKey="value"
+                          name={MEASUREMENT_LABELS[measField]}
+                          stroke="var(--accent)"
+                          strokeWidth={2.5}
+                          fill="url(#measAreaFill)"
+                          dot={{ r: 3, fill: 'var(--accent)', strokeWidth: 0 }}
+                        />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+
+              <section className="card space-y-1">
+                <h2 className="section-title mb-2">История замеров</h2>
+                <div className="divide-y divide-border max-h-72 overflow-y-auto -mx-1 px-1">
+                  {[...measurements].reverse().map((m) => (
+                    <div key={m.id} className="py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs text-muted">{formatShortDate(m.log_date)}</div>
+                        <div className="text-xs text-text-soft tabular-nums mt-0.5 leading-relaxed">
+                          {MEASUREMENT_KEYS.filter((k) => m[k] != null)
+                            .map((k) => `${MEASUREMENT_LABELS[k]} ${fmtNum(Number(m[k]))}`)
+                            .join(' · ')}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void deleteMeasurement(m.id)}
+                        className="w-11 h-11 rounded-xl text-muted flex items-center justify-center shrink-0"
+                        aria-label="Удалить замер"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
             </>
           )}
         </div>

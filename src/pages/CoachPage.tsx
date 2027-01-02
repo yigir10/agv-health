@@ -1,4 +1,4 @@
-import { Brain, Send, Sparkles, Trash2 } from 'lucide-react';
+import { Brain, Check, Copy, Send, Sparkles, Trash2 } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
@@ -16,11 +16,11 @@ import {
 
 const SUGGESTIONS = [
   'Составь план тренировок на неделю',
-  'Запиши мой вес 82 кг',
-  'Как мне добрать белок?',
+  'Как мне добрать белок сегодня?',
   'Проанализируй мой вес за месяц',
-  'Что съесть на ужин?',
+  'Что съесть на ужин по моим нормам?',
   'Придумай тренировку на сегодня',
+  'Какие упражнения мне стоит подтянуть?',
 ];
 
 function sizeKb(parts: string[]): string {
@@ -28,26 +28,57 @@ function sizeKb(parts: string[]): string {
   return `${(bytes / 1024).toFixed(1)} КБ`;
 }
 
-function renderInlineBold(text: string): ReactNode[] {
-  return text.split(/(\*\*[^*]+\*\*)/g).map((part, i) => {
+function renderInline(text: string): ReactNode[] {
+  // Ссылки [текст](https://...), жирный **текст**, курсив *текст*
+  const pattern = /(\[[^\]]+\]\(https?:\/\/[^\s)]+\)|\*\*[^*]+\*\*|\*[^*\n]+\*)/g;
+  return text.split(pattern).map((part, i) => {
+    const linkMatch = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(part);
+    if (linkMatch) {
+      return (
+        <a
+          key={i}
+          href={linkMatch[2]}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-accent underline underline-offset-2 break-all"
+        >
+          {linkMatch[1]}
+        </a>
+      );
+    }
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return <strong key={i}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return <em key={i}>{part.slice(1, -1)}</em>;
     }
     return <Fragment key={i}>{part}</Fragment>;
   });
 }
 
 function renderCoachText(text: string): ReactNode {
-  return text.split('\n').map((line, i) => (
-    <Fragment key={i}>
-      {i > 0 && <br />}
-      {renderInlineBold(line)}
-    </Fragment>
-  ));
+  const lines = text.split('\n');
+  return lines.map((line, i) => {
+    const headingMatch = /^#{1,3}\s+(.+)$/.exec(line.trim());
+    const bulletMatch = /^[-*•]\s+(.+)$/.exec(line.trim());
+    return (
+      <Fragment key={i}>
+        {i > 0 && <br />}
+        {headingMatch ? (
+          <strong className="font-bold">{renderInline(headingMatch[1])}</strong>
+        ) : bulletMatch ? (
+          <span>• {renderInline(bulletMatch[1])}</span>
+        ) : (
+          renderInline(line)
+        )}
+      </Fragment>
+    );
+  });
 }
 
 export function CoachPage() {
-  const { user, showToast, dataVersion } = useApp();
+  const { user, showToast, dataVersion, refreshProfile } = useApp();
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<CoachMessage[]>([]);
   const [memories, setMemories] = useState<CoachMemory[]>([]);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -110,6 +141,7 @@ export function CoachPage() {
       });
       await loadMessages();
       await loadAllMemories();
+      await refreshProfile();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Не удалось получить ответ', 'error');
       await loadMessages();
@@ -119,7 +151,21 @@ export function CoachPage() {
     }
   };
 
+  const copyAnswer = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
+      showToast('Ответ скопирован', 'ok');
+    } catch {
+      showToast('Не удалось скопировать текст', 'error');
+    }
+  };
   const clearChat = async () => {
+    if (!navigator.onLine) {
+      showToast('Для очистки чата нужен интернет', 'info');
+      return;
+    }
     if (!window.confirm('Очистить весь чат с кочем?')) return;
     try {
       await clearCoachMessages();
@@ -335,6 +381,26 @@ export function CoachPage() {
                       }`}
                     >
                       {renderCoachText(m.content)}
+                      {m.role === 'assistant' && (
+                        <div className="mt-1.5 -mb-1 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => void copyAnswer(m.id, m.content)}
+                            className="inline-flex items-center gap-1 min-h-[32px] px-2 -mr-2 rounded-lg text-[11px] text-muted hover:text-text"
+                            aria-label="Скопировать ответ"
+                          >
+                            {copiedId === m.id ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-ok" /> Скопировано
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" /> Копировать
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))

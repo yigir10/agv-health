@@ -131,6 +131,11 @@ export async function disablePush(): Promise<void> {
   await subscription.unsubscribe();
 }
 
+export async function sendTestPush(): Promise<void> {
+  const token = await getAccessToken();
+  await callPushApi({ action: 'test' }, token);
+}
+
 export function currentTimezone(): string | null {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || null;

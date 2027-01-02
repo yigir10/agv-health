@@ -64,11 +64,11 @@ export function computeWeightTrend(logs: WeightLog[]): WeightTrendPoint[] {
 
   return sorted.map((entry) => {
     const [y, m, d] = entry.log_date.split('-').map(Number);
-    const currentMs = new Date(y, m - 1, d).getTime();
+    const currentMs = Date.UTC(y, m - 1, d);
     const windowValues = sorted
       .filter((other) => {
         const [oy, om, od] = other.log_date.split('-').map(Number);
-        const diffDays = (currentMs - new Date(oy, om - 1, od).getTime()) / msDay;
+        const diffDays = Math.round((currentMs - Date.UTC(oy, om - 1, od)) / msDay);
         return diffDays >= 0 && diffDays <= 6;
       })
       .map((x) => Number(x.weight_kg));

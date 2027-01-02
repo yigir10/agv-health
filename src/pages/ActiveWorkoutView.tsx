@@ -1,5 +1,5 @@
-import { Check, Plus, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { parseNum, safeUUID } from '../lib/numbers';
 import {
@@ -10,6 +10,47 @@ import {
 } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
 import type { ActiveWorkoutDraft, Exercise } from '../types/database';
+
+function playRestBeep(ctxRef: { current: AudioContext | null }): void {
+  try {
+    const AudioCtx =
+      window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!ctxRef.current) ctxRef.current = new AudioCtx();
+    const ctx = ctxRef.current;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+    const now = ctx.currentTime;
+    // Двойной мягкий сигнал (работает и на iPhone, где нет вибрации)
+    for (let i = 0; i < 2; i += 1) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(i === 0 ? 880 : 1046.5, now + i * 0.22);
+      gain.gain.setValueAtTime(0.001, now + i * 0.22);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + i * 0.22 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.22 + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.22);
+      osc.stop(now + i * 0.22 + 0.2);
+    }
+  } catch {
+    // звук недоступен — остаётся тост и вибрация
+  }
+}
+
+function formatDuration(startedAt: string, nowMs: number): string {
+  const startMs = Date.parse(startedAt);
+  if (!Number.isFinite(startMs)) return '0:00';
+  const totalSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
 
 interface LastSetHint {
   weight: number;
@@ -29,12 +70,17 @@ export function ActiveWorkoutView({
   onClose,
   onFinished,
 }: ActiveWorkoutViewProps) {
-  const { user, profile, showToast, syncNow } = useApp();
+  const { user, profile, showToast, syncNow, isOnline } = useApp();
   const [draft, setDraft] = useState<ActiveWorkoutDraft>(initialDraft);
   const [hints, setHints] = useState<Record<string, LastSetHint[]>>({});
   const [showPicker, setShowPicker] = useState(false);
   const [pickerSearch, setPickerSearch] = useState('');
   const [finishing, setFinishing] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleInput, setTitleInput] = useState(initialDraft.name);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const loadingHintIdsRef = useRef<Set<string>>(new Set());
 
   // Таймер отдыха
   const defaultRest = profile?.rest_seconds ?? 90;
@@ -42,9 +88,39 @@ export function ActiveWorkoutView({
   const [restLeft, setRestLeft] = useState<number | null>(null);
   const [restTotal, setRestTotal] = useState(0);
 
+  const unlockAudio = () => {
+    try {
+      const AudioCtx =
+        window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!audioCtxRef.current) audioCtxRef.current = new AudioCtx();
+      if (audioCtxRef.current.state === 'suspended') {
+        void audioCtxRef.current.resume();
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
     saveActiveDraft(draft);
   }, [draft]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      try {
+        void audioCtxRef.current?.close();
+      } catch {
+        // ignore
+      }
+      audioCtxRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (restEndsAt === null) {
@@ -57,6 +133,7 @@ export function ActiveWorkoutView({
       setRestLeft(left);
       if (left <= 0 && !finished) {
         finished = true;
+        playRestBeep(audioCtxRef);
         if (typeof navigator.vibrate === 'function') {
           navigator.vibrate([120, 60, 120]);
         }
@@ -78,42 +155,54 @@ export function ActiveWorkoutView({
     };
   }, [restEndsAt, showToast]);
 
-  // Загружаем подсказки «прошлый раз» для каждого упражнения в тренировке
+  // Загружаем подсказки «прошлый раз» для каждого упражнения в тренировке.
+  // При ошибке сети не сохраняем пустой список, чтобы повторить загрузку позже.
   useEffect(() => {
-    if (!user || !navigator.onLine) return;
+    if (!user || !isOnline || !navigator.onLine) return;
     const ids = Array.from(new Set(draft.exercises.map((e) => e.exerciseId)));
-    const missingIds = ids.filter((id) => hints[id] === undefined);
+    const missingIds = ids.filter(
+      (id) => hints[id] === undefined && !loadingHintIdsRef.current.has(id),
+    );
     if (missingIds.length === 0) return;
+
+    missingIds.forEach((id) => loadingHintIdsRef.current.add(id));
 
     const loadHints = async () => {
       const next: Record<string, LastSetHint[]> = {};
       await Promise.all(
         missingIds.map(async (exId) => {
-          const { data } = await supabase
-            .from('workout_sets')
-            .select('workout_id, set_number, weight, reps, created_at')
-            .eq('user_id', user.id)
-            .eq('exercise_id', exId)
-            .eq('completed', true)
-            .order('created_at', { ascending: false })
-            .limit(20);
+          try {
+            const { data, error } = await supabase
+              .from('workout_sets')
+              .select('workout_id, set_number, weight, reps, created_at')
+              .eq('user_id', user.id)
+              .eq('exercise_id', exId)
+              .eq('completed', true)
+              .order('created_at', { ascending: false })
+              .limit(20);
 
-          if (!data || data.length === 0) {
-            next[exId] = [];
-            return;
+            if (error || !data) return;
+            if (data.length === 0) {
+              next[exId] = [];
+              return;
+            }
+            const lastWorkoutId = data[0].workout_id;
+            next[exId] = data
+              .filter((s) => s.workout_id === lastWorkoutId)
+              .sort((a, b) => a.set_number - b.set_number)
+              .map((s) => ({ weight: Number(s.weight), reps: Number(s.reps) }));
+          } finally {
+            loadingHintIdsRef.current.delete(exId);
           }
-          const lastWorkoutId = data[0].workout_id;
-          next[exId] = data
-            .filter((s) => s.workout_id === lastWorkoutId)
-            .sort((a, b) => a.set_number - b.set_number)
-            .map((s) => ({ weight: Number(s.weight), reps: Number(s.reps) }));
         }),
       );
-      setHints((prev) => ({ ...prev, ...next }));
+      if (Object.keys(next).length > 0) {
+        setHints((prev) => ({ ...prev, ...next }));
+      }
     };
 
     void loadHints();
-  }, [user, draft.exercises, hints]);
+  }, [user, draft.exercises, hints, isOnline]);
 
   const updateSet = (
     exIdx: number,
@@ -144,6 +233,7 @@ export function ActiveWorkoutView({
         : { completed: false, completedAt: undefined },
     );
     if (nextDone) {
+      unlockAudio();
       setRestTotal(defaultRest);
       setRestEndsAt(Date.now() + defaultRest * 1000);
       if (typeof navigator.vibrate === 'function') {
@@ -223,26 +313,50 @@ export function ActiveWorkoutView({
     }));
   };
 
+  const commitTitle = () => {
+    const clean = titleInput.trim().slice(0, 80);
+    if (clean) {
+      setDraft((prev) => ({ ...prev, name: clean }));
+    } else {
+      setTitleInput(draft.name);
+    }
+    setEditingTitle(false);
+  };
+
   const finishWorkout = async () => {
     if (!user) return;
-    const completedSets = draft.exercises.flatMap((ex) =>
-      ex.sets
-        .map((s, idx) => ({
-          id: s.id,
-          user_id: user.id,
-          workout_id: draft.id,
-          exercise_id: ex.exerciseId,
-          set_number: idx + 1,
-          weight: parseNum(s.weight),
-          reps: Math.round(parseNum(s.reps)),
-          completed: s.completed,
-          created_at: s.completedAt ?? new Date().toISOString(),
-        }))
-        .filter((s) => s.completed && s.reps > 0),
+    const allChecked = draft.exercises.flatMap((ex) =>
+      ex.sets.map((s, idx) => ({
+        id: s.id,
+        user_id: user.id,
+        workout_id: draft.id,
+        exercise_id: ex.exerciseId,
+        set_number: idx + 1,
+        weight: parseNum(s.weight),
+        reps: Math.round(parseNum(s.reps)),
+        completed: s.completed,
+        created_at: s.completedAt ?? new Date().toISOString(),
+      })),
     );
+    const completedSets = allChecked.filter((s) => s.completed && s.reps > 0);
+    const droppedCheckedCount = allChecked.filter((s) => s.completed && s.reps <= 0).length;
+
+    if (droppedCheckedCount > 0 && completedSets.length > 0) {
+      if (
+        !window.confirm(
+          `У ${droppedCheckedCount} отмеченных подходов не указаны повторы — они не попадут в историю. Завершить без них?`,
+        )
+      ) {
+        return;
+      }
+    }
 
     if (completedSets.length === 0) {
-      if (!window.confirm('Нет ни одного отмеченного подхода. Завершить без сохранения?')) {
+      const msg =
+        droppedCheckedCount > 0
+          ? `У всех отмеченных подходов (${droppedCheckedCount}) не указаны повторы. Завершить без сохранения?`
+          : 'Нет ни одного отмеченного подхода. Завершить без сохранения?';
+      if (!window.confirm(msg)) {
         return;
       }
       clearActiveDraft(user.id);
@@ -305,12 +419,47 @@ export function ActiveWorkoutView({
         <button type="button" onClick={cancelWorkout} className="icon-btn" aria-label="Отменить">
           <X className="w-5 h-5" />
         </button>
-        <h1 className="font-bold text-[17px] truncate flex-1 text-center">{draft.name}</h1>
+        {editingTitle ? (
+          <input
+            className="field !min-h-[44px] flex-1 min-w-0 text-center font-bold"
+            value={titleInput}
+            maxLength={80}
+            autoFocus
+            aria-label="Название тренировки"
+            onChange={(e) => setTitleInput(e.target.value)}
+            onBlur={commitTitle}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commitTitle();
+              if (e.key === 'Escape') {
+                setTitleInput(draft.name);
+                setEditingTitle(false);
+              }
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setTitleInput(draft.name);
+              setEditingTitle(true);
+            }}
+            className="flex-1 min-w-0 min-h-[44px] flex flex-col items-center justify-center rounded-xl px-2 hover:bg-surface-2"
+            aria-label="Переименовать тренировку"
+          >
+            <span className="font-bold text-[16px] leading-tight truncate max-w-full inline-flex items-center gap-1.5">
+              <span className="truncate">{draft.name}</span>
+              <Pencil className="w-3.5 h-3.5 text-muted shrink-0" />
+            </span>
+            <span className="text-[11px] font-medium text-muted tabular-nums leading-none mt-0.5">
+              {formatDuration(draft.startedAt, nowMs)}
+            </span>
+          </button>
+        )}
         <button
           type="button"
           disabled={finishing}
           onClick={() => void finishWorkout()}
-          className="btn-primary min-h-[44px] px-5"
+          className="btn-primary min-h-[44px] px-5 shrink-0"
         >
           {finishing ? '...' : 'Готово'}
         </button>
@@ -459,6 +608,7 @@ export function ActiveWorkoutView({
                   type="button"
                   className="btn-secondary min-h-[44px] px-3 text-sm tabular-nums"
                   onClick={() => {
+                    unlockAudio();
                     setRestTotal((t) => t + 15);
                     setRestEndsAt((prev) =>
                       prev === null ? Date.now() + 15000 : prev + 15000,

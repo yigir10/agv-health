@@ -1,11 +1,11 @@
-import { CalendarDays, Pencil, Play, Plus, Repeat, Trash2, X } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronUp, Pencil, Play, Plus, Repeat, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { SyncBanner } from '../components/SyncBanner';
 import { useApp } from '../context/AppContext';
 import { formatShortDate, getWeekdayISO, todayISO, WEEKDAY_LABELS, WEEKDAY_SHORT } from '../lib/dates';
-import { safeUUID } from '../lib/numbers';
-import { cachedFetch } from '../lib/offlineCache';
-import { getQueuedWorkouts, loadActiveDraft } from '../lib/offlineQueue';
+import { fmtNum, safeUUID } from '../lib/numbers';
+import { cachedFetch, removeCache } from '../lib/offlineCache';
+import { getQueuedWorkouts, loadActiveDraft, removeQueuedWorkout } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
 import type {
   ActiveWorkoutDraft,
@@ -18,8 +18,23 @@ import type {
 } from '../types/database';
 import { ActiveWorkoutView } from './ActiveWorkoutView';
 
+function localDay(ts: string): string {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return ts.slice(0, 10);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 interface TemplateWithItems extends WorkoutTemplate {
   items: WorkoutTemplateItem[];
+}
+
+interface DraftTemplateItem {
+  exerciseId: string;
+  setsText: string;
+  repsText: string;
 }
 
 export function GymPage() {
@@ -41,10 +56,15 @@ export function GymPage() {
   const [showTemplateModal, setShowTemplateModal] = useState(false);
   const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
   const [tplName, setTplName] = useState('');
-  const [tplItems, setTplItems] = useState<Array<{ exerciseId: string; sets: number; reps: number }>>([]);
+  const [tplItems, setTplItems] = useState<DraftTemplateItem[]>([]);
+  const [tplSearch, setTplSearch] = useState('');
   const [savingTpl, setSavingTpl] = useState(false);
   const [savingScheduleDay, setSavingScheduleDay] = useState<number | null>(null);
   const [selectedDay, setSelectedDay] = useState<number>(() => getWeekdayISO(todayISO()));
+  const [detailWorkout, setDetailWorkout] = useState<Workout | null>(null);
+  const [detailSets, setDetailSets] = useState<Array<Pick<WorkoutSet, 'exercise_id' | 'set_number' | 'weight' | 'reps'>>>([]);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [deletingWorkoutId, setDeletingWorkoutId] = useState<string | null>(null);
 
   const loadGymData = useCallback(async () => {
     if (!user) return;
@@ -159,8 +179,8 @@ export function GymPage() {
         .sort((a, b) => a.sort_order - b.sort_order)
         .map((it) => ({
           exerciseId: it.exercise_id,
-          sets: Math.max(1, Math.min(20, Number(it.target_sets) || 3)),
-          reps: Math.max(1, Math.min(100, Number(it.target_reps) || 10)),
+          setsText: String(Math.max(1, Math.min(20, Number(it.target_sets) || 3))),
+          repsText: String(Math.max(1, Math.min(100, Number(it.target_reps) || 10))),
         })),
     );
     setShowTemplateModal(true);
@@ -171,6 +191,83 @@ export function GymPage() {
     setEditingTemplateId(null);
     setTplName('');
     setTplItems([]);
+    setTplSearch('');
+  };
+
+  const moveTplItem = (idx: number, dir: -1 | 1) => {
+    setTplItems((prev) => {
+      const target = idx + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(idx, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  };
+
+  const openWorkoutDetail = async (w: Workout) => {
+    if (!user) return;
+    setDetailWorkout(w);
+    setDetailSets([]);
+    const queued = getQueuedWorkouts(user.id).find((q) => q.id === w.id);
+    if (queued) {
+      setDetailSets([...queued.sets].sort((a, b) => a.set_number - b.set_number));
+      return;
+    }
+    if (!navigator.onLine) {
+      showToast('Для просмотра этой тренировки нужен интернет', 'info');
+      return;
+    }
+    setDetailLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from('workout_sets')
+        .select('exercise_id, set_number, weight, reps')
+        .eq('user_id', user.id)
+        .eq('workout_id', w.id)
+        .order('set_number');
+      if (error) {
+        showToast('Не удалось загрузить подходы', 'error');
+        return;
+      }
+      setDetailSets((data ?? []) as Array<Pick<WorkoutSet, 'exercise_id' | 'set_number' | 'weight' | 'reps'>>);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const deleteWorkout = async (w: Workout) => {
+    if (!user || deletingWorkoutId) return;
+    if (!window.confirm(`Удалить тренировку «${w.name}»?`)) return;
+    setDeletingWorkoutId(w.id);
+    try {
+      const queued = getQueuedWorkouts(user.id).find((q) => q.id === w.id);
+      if (queued) {
+        removeQueuedWorkout(user.id, w.id);
+        setHistory((prev) => prev.filter((x) => x.id !== w.id));
+        if (detailWorkout?.id === w.id) setDetailWorkout(null);
+        showToast('Тренировка удалена из очереди', 'info');
+        return;
+      }
+      if (!navigator.onLine) {
+        showToast('Для удаления тренировки нужен интернет', 'info');
+        return;
+      }
+      const { error } = await supabase
+        .from('workouts')
+        .delete()
+        .eq('id', w.id)
+        .eq('user_id', user.id);
+      if (error) {
+        showToast('Не удалось удалить тренировку', 'error');
+        return;
+      }
+      setHistory((prev) => prev.filter((x) => x.id !== w.id));
+      if (detailWorkout?.id === w.id) setDetailWorkout(null);
+      showToast('Тренировка удалена', 'info');
+    } finally {
+      setDeletingWorkoutId(null);
+    }
   };
 
   const startEmpty = () => {
@@ -243,18 +340,26 @@ export function GymPage() {
 
       // Сначала вставляем новые упражнения, потом удаляем старые по их id:
       // если вставка не удалась, старый состав шаблона не теряется.
+      // А если шаблон только что создан — удаляем пустую запись, чтобы не оставлять «сироту».
       const { error: itemsErr } = await supabase.from('workout_template_items').insert(
         tplItems.map((it, idx) => ({
           user_id: user.id,
           template_id: templateId,
           exercise_id: it.exerciseId,
           sort_order: idx,
-          target_sets: Math.max(1, Math.min(20, Math.round(it.sets))),
-          target_reps: Math.max(1, Math.min(100, Math.round(it.reps))),
+          target_sets: Math.max(1, Math.min(20, Math.round(Number(it.setsText) || 3))),
+          target_reps: Math.max(1, Math.min(100, Math.round(Number(it.repsText) || 10))),
         })),
       );
 
       if (itemsErr) {
+        if (!editingTemplateId && templateId) {
+          await supabase
+            .from('workout_templates')
+            .delete()
+            .eq('id', templateId)
+            .eq('user_id', user.id);
+        }
         showToast('Не удалось сохранить упражнения шаблона', 'error');
         void loadGymData();
         return;
@@ -303,6 +408,7 @@ export function GymPage() {
           return;
         }
         setSchedule((prev) => prev.filter((s) => s.weekday !== weekday));
+        removeCache(user.id, `today_plan_${todayISO()}`);
         return;
       }
       const { error } = await supabase
@@ -319,6 +425,7 @@ export function GymPage() {
         ...prev.filter((s) => s.weekday !== weekday),
         { user_id: user.id, weekday, template_id: templateId, updated_at: new Date().toISOString() },
       ]);
+      removeCache(user.id, `today_plan_${todayISO()}`);
       showToast('Расписание сохранено', 'ok');
     } finally {
       setSavingScheduleDay(null);
@@ -327,23 +434,34 @@ export function GymPage() {
 
   const repeatWorkout = async (w: Workout) => {
     if (!user) return;
-    const { data, error } = await supabase
-      .from('workout_sets')
-      .select('*')
-      .eq('user_id', user.id)
-      .eq('workout_id', w.id)
-      .order('set_number');
-    if (error) {
-      showToast('Не удалось загрузить тренировку', 'error');
-      return;
+    // Сначала проверяем оффлайн-очередь (работает без интернета для свежих тренировок)
+    const queued = getQueuedWorkouts(user.id).find((q) => q.id === w.id);
+    let saved: Array<Pick<WorkoutSet, 'exercise_id' | 'set_number' | 'weight' | 'reps'>> = [];
+    if (queued) {
+      saved = [...queued.sets].sort((a, b) => a.set_number - b.set_number);
+    } else {
+      if (!navigator.onLine) {
+        showToast('Для повтора этой тренировки нужен интернет', 'info');
+        return;
+      }
+      const { data, error } = await supabase
+        .from('workout_sets')
+        .select('*')
+        .eq('user_id', user.id)
+        .eq('workout_id', w.id)
+        .order('set_number');
+      if (error) {
+        showToast('Не удалось загрузить тренировку', 'error');
+        return;
+      }
+      saved = (data ?? []) as WorkoutSet[];
     }
-    const saved = (data ?? []) as WorkoutSet[];
     if (saved.length === 0) {
       showToast('В этой тренировке не было подходов', 'info');
       return;
     }
     const order: string[] = [];
-    const byEx = new Map<string, WorkoutSet[]>();
+    const byEx = new Map<string, Array<Pick<WorkoutSet, 'exercise_id' | 'set_number' | 'weight' | 'reps'>>>();
     for (const s of saved) {
       if (!byEx.has(s.exercise_id)) {
         byEx.set(s.exercise_id, []);
@@ -566,13 +684,17 @@ export function GymPage() {
         ) : (
           <div className="card !p-0 divide-y divide-border overflow-hidden">
             {history.map((w) => (
-              <div key={w.id} className="flex items-center justify-between gap-2 pl-4 pr-2 py-2">
-                <div className="min-w-0">
+              <div key={w.id} className="flex items-center justify-between gap-2 pl-4 pr-2 py-1.5">
+                <button
+                  type="button"
+                  onClick={() => void openWorkoutDetail(w)}
+                  className="min-w-0 flex-1 text-left py-1.5 min-h-[44px] flex flex-col justify-center"
+                >
                   <span className="font-medium text-sm block truncate">{w.name}</span>
                   <span className="text-xs text-muted tabular-nums">
-                    {formatShortDate(w.finished_at.slice(0, 10))}
+                    {formatShortDate(localDay(w.finished_at))}
                   </span>
-                </div>
+                </button>
                 <button
                   type="button"
                   className="btn-ghost shrink-0 px-2.5"
@@ -623,18 +745,38 @@ export function GymPage() {
                       key={`${it.exerciseId}-${idx}`}
                       className="bg-surface-2 border border-border rounded-2xl p-3 space-y-2.5"
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center justify-between gap-1">
                         <span className="text-sm font-semibold flex-1 truncate">
                           {exerciseName(it.exerciseId)}
                         </span>
-                        <button
-                          type="button"
-                          className="w-11 h-11 -mr-1.5 -mt-1.5 rounded-xl text-muted flex items-center justify-center"
-                          onClick={() => setTplItems((prev) => prev.filter((_, i) => i !== idx))}
-                          aria-label="Убрать упражнение"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center shrink-0 -mr-1.5 -mt-1.5">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            className="w-11 h-11 rounded-xl text-muted flex items-center justify-center disabled:opacity-30"
+                            onClick={() => moveTplItem(idx, -1)}
+                            aria-label="Поднять выше"
+                          >
+                            <ChevronUp className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === tplItems.length - 1}
+                            className="w-11 h-11 rounded-xl text-muted flex items-center justify-center disabled:opacity-30"
+                            onClick={() => moveTplItem(idx, 1)}
+                            aria-label="Опустить ниже"
+                          >
+                            <ChevronDown className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            className="w-11 h-11 rounded-xl text-muted flex items-center justify-center"
+                            onClick={() => setTplItems((prev) => prev.filter((_, i) => i !== idx))}
+                            aria-label="Убрать упражнение"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
                       <div className="flex items-center gap-2">
                         <label className="flex items-center gap-2 flex-1 min-w-0">
@@ -642,11 +784,12 @@ export function GymPage() {
                           <input
                             className="field min-h-[44px] px-2 text-center tabular-nums"
                             inputMode="numeric"
-                            value={String(it.sets)}
+                            placeholder="3"
+                            value={it.setsText}
                             onChange={(e) => {
-                              const val = Math.max(1, Math.min(20, Number(e.target.value) || 1));
+                              const cleaned = e.target.value.replace(/[^\d]/g, '').slice(0, 2);
                               setTplItems((prev) =>
-                                prev.map((x, i) => (i === idx ? { ...x, sets: val } : x)),
+                                prev.map((x, i) => (i === idx ? { ...x, setsText: cleaned } : x)),
                               );
                             }}
                           />
@@ -656,11 +799,12 @@ export function GymPage() {
                           <input
                             className="field min-h-[44px] px-2 text-center tabular-nums"
                             inputMode="numeric"
-                            value={String(it.reps)}
+                            placeholder="10"
+                            value={it.repsText}
                             onChange={(e) => {
-                              const val = Math.max(1, Math.min(100, Number(e.target.value) || 1));
+                              const cleaned = e.target.value.replace(/[^\d]/g, '').slice(0, 3);
                               setTplItems((prev) =>
-                                prev.map((x, i) => (i === idx ? { ...x, reps: val } : x)),
+                                prev.map((x, i) => (i === idx ? { ...x, repsText: cleaned } : x)),
                               );
                             }}
                           />
@@ -675,14 +819,24 @@ export function GymPage() {
                 <p className="text-xs font-semibold text-muted">
                   Нажми на упражнение, чтобы добавить
                 </p>
+                <input
+                  className="field !min-h-[44px]"
+                  placeholder="Поиск упражнения..."
+                  value={tplSearch}
+                  onChange={(e) => setTplSearch(e.target.value)}
+                />
                 <div className="max-h-52 overflow-y-auto space-y-1.5 rounded-2xl bg-surface-2 border border-border p-1.5">
-                  {exercises.map((ex) => (
+                  {exercises
+                    .filter((ex) =>
+                      ex.name.toLowerCase().includes(tplSearch.trim().toLowerCase()),
+                    )
+                    .map((ex) => (
                     <button
                       key={ex.id}
                       type="button"
                       className="w-full text-left rounded-xl px-3 py-2.5 min-h-[44px] flex items-center justify-between gap-2 text-sm hover:bg-surface-3 transition-colors"
                       onClick={() =>
-                        setTplItems((prev) => [...prev, { exerciseId: ex.id, sets: 3, reps: 10 }])
+                        setTplItems((prev) => [...prev, { exerciseId: ex.id, setsText: '3', repsText: '10' }])
                       }
                     >
                       <span className="truncate">{ex.name}</span>
@@ -708,6 +862,101 @@ export function GymPage() {
           </div>
         </div>
       )}
+
+      {detailWorkout && (() => {
+        const durMin = Math.max(
+          0,
+          Math.round((Date.parse(detailWorkout.finished_at) - Date.parse(detailWorkout.started_at)) / 60_000),
+        );
+        const totalVol = Math.round(
+          detailSets.reduce((sum, s) => sum + Number(s.weight) * Number(s.reps), 0),
+        );
+        const groups: Array<{ exId: string; sets: Array<Pick<WorkoutSet, 'exercise_id' | 'set_number' | 'weight' | 'reps'>> }> = [];
+        const byEx = new Map<string, Array<Pick<WorkoutSet, 'exercise_id' | 'set_number' | 'weight' | 'reps'>>>();
+        for (const s of detailSets) {
+          if (!byEx.has(s.exercise_id)) {
+            const arr: Array<Pick<WorkoutSet, 'exercise_id' | 'set_number' | 'weight' | 'reps'>> = [];
+            byEx.set(s.exercise_id, arr);
+            groups.push({ exId: s.exercise_id, sets: arr });
+          }
+          byEx.get(s.exercise_id)!.push(s);
+        }
+        return (
+          <div
+            className="sheet-backdrop fixed inset-0 z-50 flex items-end justify-center"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setDetailWorkout(null);
+            }}
+          >
+            <div className="sheet-panel w-full max-w-lg max-h-[86vh] flex flex-col pb-safe">
+              <div className="sheet-handle" />
+              <div className="flex items-start justify-between gap-3 pl-5 pr-4 pt-4 pb-3">
+                <div className="min-w-0">
+                  <p className="text-xs text-muted tabular-nums">
+                    {formatShortDate(localDay(detailWorkout.finished_at))}
+                    {durMin > 0 ? ` · ${durMin} мин` : ''}
+                    {totalVol > 0 ? ` · ${fmtNum(totalVol)} кг` : ''}
+                  </p>
+                  <h2 className="text-xl font-bold leading-tight mt-0.5 truncate">
+                    {detailWorkout.name}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailWorkout(null)}
+                  className="icon-btn-soft shrink-0"
+                  aria-label="Закрыть"
+                >
+                  <X className="w-[18px] h-[18px]" />
+                </button>
+              </div>
+              <div className="px-5 pb-5 space-y-3 overflow-y-auto">
+                {detailLoading ? (
+                  <p className="text-sm text-muted py-4 text-center">Загружаю подходы...</p>
+                ) : groups.length === 0 ? (
+                  <p className="text-sm text-muted py-4 text-center">Подходы не найдены.</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {groups.map((g) => (
+                      <div key={g.exId} className="bg-surface-2 border border-border rounded-2xl p-3.5 space-y-1.5">
+                        <div className="text-sm font-semibold">{exerciseName(g.exId)}</div>
+                        <div className="flex flex-wrap gap-1.5 tabular-nums">
+                          {g.sets.map((s, i) => (
+                            <span key={i} className="pill bg-surface border border-border text-text-soft">
+                              {fmtNum(Number(s.weight))}×{s.reps}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    className="btn-secondary flex-1 !text-danger"
+                    disabled={deletingWorkoutId === detailWorkout.id}
+                    onClick={() => void deleteWorkout(detailWorkout)}
+                  >
+                    <Trash2 className="w-4 h-4" /> Удалить
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary flex-[1.6]"
+                    onClick={() => {
+                      const target = detailWorkout;
+                      setDetailWorkout(null);
+                      void repeatWorkout(target);
+                    }}
+                  >
+                    <Repeat className="w-4 h-4" /> Повторить
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

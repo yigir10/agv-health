@@ -248,14 +248,17 @@ async function checkProviderKey(
     if (provider === 'openai') {
       res = await fetch('https://api.openai.com/v1/models', {
         headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(15_000),
       });
     } else if (provider === 'anthropic') {
       res = await fetch('https://api.anthropic.com/v1/models', {
         headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+        signal: AbortSignal.timeout(15_000),
       });
     } else {
       res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+        { signal: AbortSignal.timeout(15_000) },
       );
     }
     if (!res.ok) {
@@ -303,7 +306,7 @@ async function callGemini(
   if (imageBase64 && mimeType) {
     parts.push({ inline_data: { mime_type: mimeType, data: imageBase64 } });
   }
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -311,6 +314,7 @@ async function callGemini(
       contents: [{ role: 'user', parts }],
       generationConfig: { responseMimeType: 'application/json' },
     }),
+    signal: AbortSignal.timeout(45_000),
   });
   if (!res.ok) {
     const detail = (await res.text()).replaceAll(apiKey, '***');
@@ -348,6 +352,7 @@ async function callOpenAI(
       messages: [{ role: 'user', content }],
       response_format: { type: 'json_object' },
     }),
+    signal: AbortSignal.timeout(45_000),
   });
   if (!res.ok) {
     const detail = (await res.text()).replaceAll(apiKey, '***');
@@ -385,9 +390,10 @@ async function callAnthropic(
     },
     body: JSON.stringify({
       model,
-      max_tokens: 1024,
+      max_tokens: 2048,
       messages: [{ role: 'user', content }],
     }),
+    signal: AbortSignal.timeout(45_000),
   });
   if (!res.ok) {
     const detail = (await res.text()).replaceAll(apiKey, '***');

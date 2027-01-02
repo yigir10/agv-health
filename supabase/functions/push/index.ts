@@ -29,9 +29,12 @@ interface ReminderProfileRow {
   user_id: string;
   reminder_workout_time: string | null;
   reminder_weigh_time: string | null;
+  reminder_water_time: string | null;
+  water_goal_ml: number | null;
   timezone: string | null;
   reminder_workout_last_sent: string | null;
   reminder_weigh_last_sent: string | null;
+  reminder_water_last_sent: string | null;
 }
 
 function json(data: unknown, status = 200): Response {
@@ -83,9 +86,29 @@ function parseTimeMinutes(value: string | null | undefined): number | null {
   return h * 60 + min;
 }
 
-function inWindow(scheduled: number, actual: number): boolean {
+function matchWindow(
+  scheduled: number,
+  actual: number,
+  todayDate: string,
+  todayWeekday: number,
+): { matched: boolean; targetDate: string; targetWeekday: number } {
   const diff = actual - scheduled;
-  return diff >= 0 && diff < 20;
+  if (diff >= 0 && diff < 20) {
+    return { matched: true, targetDate: todayDate, targetWeekday: todayWeekday };
+  }
+  // Переход через полночь: например, напоминание на 23:55, а проверка пришла в 00:05
+  const wrapDiff = actual + 1440 - scheduled;
+  if (wrapDiff >= 0 && wrapDiff < 20) {
+    const [y, m, d] = todayDate.split('-').map(Number);
+    const prev = new Date(Date.UTC(y, m - 1, d - 1));
+    const jsDay = prev.getUTCDay();
+    return {
+      matched: true,
+      targetDate: prev.toISOString().slice(0, 10),
+      targetWeekday: jsDay === 0 ? 7 : jsDay,
+    };
+  }
+  return { matched: false, targetDate: todayDate, targetWeekday: todayWeekday };
 }
 
 interface LocalNow {
@@ -164,7 +187,7 @@ async function getOrCreateConfig(admin: Db): Promise<PushConfigRow> {
 }
 
 interface ReminderMessage {
-  kind: 'workout' | 'weigh';
+  kind: 'workout' | 'weigh' | 'water';
   title: string;
   body: string;
   tag: string;
@@ -193,7 +216,7 @@ async function handleSend(req: Request, admin: Db): Promise<Response> {
   const { data: profilesData, error: profErr } = await admin
     .from('profiles')
     .select(
-      'user_id, reminder_workout_time, reminder_weigh_time, timezone, reminder_workout_last_sent, reminder_weigh_last_sent',
+      'user_id, reminder_workout_time, reminder_weigh_time, reminder_water_time, water_goal_ml, timezone, reminder_workout_last_sent, reminder_weigh_last_sent, reminder_water_last_sent',
     );
   if (profErr) throw new Error(`Не удалось прочитать профили: ${profErr.message}`);
 
@@ -222,16 +245,19 @@ async function handleSend(req: Request, admin: Db): Promise<Response> {
     const reminders: ReminderMessage[] = [];
 
     const workoutMinutes = parseTimeMinutes(profile.reminder_workout_time);
+    const workoutWin =
+      workoutMinutes != null
+        ? matchWindow(workoutMinutes, local.minutes, local.date, local.weekday)
+        : null;
     if (
-      workoutMinutes != null &&
-      inWindow(workoutMinutes, local.minutes) &&
-      profile.reminder_workout_last_sent !== local.date
+      workoutWin?.matched &&
+      profile.reminder_workout_last_sent !== workoutWin.targetDate
     ) {
       const { data: sched, error: schedErr } = await admin
         .from('workout_schedule')
         .select('template_id')
         .eq('user_id', profile.user_id)
-        .eq('weekday', local.weekday)
+        .eq('weekday', workoutWin.targetWeekday)
         .maybeSingle();
       if (schedErr) {
         console.error('push schedule error:', schedErr.message);
@@ -256,16 +282,19 @@ async function handleSend(req: Request, admin: Db): Promise<Response> {
     }
 
     const weighMinutes = parseTimeMinutes(profile.reminder_weigh_time);
+    const weighWin =
+      weighMinutes != null
+        ? matchWindow(weighMinutes, local.minutes, local.date, local.weekday)
+        : null;
     if (
-      weighMinutes != null &&
-      inWindow(weighMinutes, local.minutes) &&
-      profile.reminder_weigh_last_sent !== local.date
+      weighWin?.matched &&
+      profile.reminder_weigh_last_sent !== weighWin.targetDate
     ) {
       const { data: weightRow, error: weightErr } = await admin
         .from('weight_logs')
         .select('id')
         .eq('user_id', profile.user_id)
-        .eq('log_date', local.date)
+        .eq('log_date', weighWin.targetDate)
         .maybeSingle();
       if (weightErr) {
         console.error('push weight check error:', weightErr.message);
@@ -276,6 +305,39 @@ async function handleSend(req: Request, admin: Db): Promise<Response> {
           body: 'Запиши вес за сегодня в AGV HEALTH',
           tag: 'agv-weigh',
         });
+      }
+    }
+
+    const waterMinutes = parseTimeMinutes(profile.reminder_water_time);
+    const waterWin =
+      waterMinutes != null
+        ? matchWindow(waterMinutes, local.minutes, local.date, local.weekday)
+        : null;
+    if (
+      waterWin?.matched &&
+      profile.reminder_water_last_sent !== waterWin.targetDate
+    ) {
+      const goalMl = Math.max(0, Number(profile.water_goal_ml ?? 2000));
+      const { data: waterRows, error: waterErr } = await admin
+        .from('water_logs')
+        .select('amount_ml')
+        .eq('user_id', profile.user_id)
+        .eq('log_date', waterWin.targetDate);
+      if (waterErr) {
+        console.error('push water check error:', waterErr.message);
+      } else {
+        const drunkMl = (waterRows ?? []).reduce(
+          (s: number, r: { amount_ml?: number }) => s + Number(r.amount_ml ?? 0),
+          0,
+        );
+        if (goalMl === 0 || drunkMl < goalMl) {
+          reminders.push({
+            kind: 'water',
+            title: 'Пора выпить воды',
+            body: goalMl > 0 ? `Сегодня выпито ${drunkMl} из ${goalMl} мл` : 'Не забудь выпить стакан воды',
+            tag: 'agv-water',
+          });
+        }
       }
     }
 
@@ -333,10 +395,18 @@ async function handleSend(req: Request, admin: Db): Promise<Response> {
         const column =
           rem.kind === 'workout'
             ? 'reminder_workout_last_sent'
-            : 'reminder_weigh_last_sent';
+            : rem.kind === 'water'
+              ? 'reminder_water_last_sent'
+              : 'reminder_weigh_last_sent';
+        const sentDate =
+          rem.kind === 'workout'
+            ? (workoutWin?.targetDate ?? local.date)
+            : rem.kind === 'water'
+              ? (waterWin?.targetDate ?? local.date)
+              : (weighWin?.targetDate ?? local.date);
         const { error: updErr } = await admin
           .from('profiles')
-          .update({ [column]: local.date })
+          .update({ [column]: sentDate })
           .eq('user_id', profile.user_id);
         if (updErr) console.error('push last_sent update error:', updErr.message);
       }
@@ -375,7 +445,7 @@ Deno.serve(async (req) => {
       return await handleSend(req, admin);
     }
 
-    if (action === 'subscribe' || action === 'unsubscribe' || action === 'key') {
+    if (action === 'subscribe' || action === 'unsubscribe' || action === 'key' || action === 'test') {
       const authHeader = req.headers.get('Authorization');
       if (!authHeader || !authHeader.startsWith('Bearer ')) {
         return json({ error: 'Требуется авторизация.' }, 401);
@@ -394,6 +464,57 @@ Deno.serve(async (req) => {
       if (action === 'key') {
         const cfg = await getOrCreateConfig(admin);
         return json({ publicKey: cfg.vapid_public_key ?? '' });
+      }
+
+      if (action === 'test') {
+        const cfg = await getOrCreateConfig(admin);
+        if (!cfg.vapid_public_key || !cfg.vapid_private_key) {
+          return json({ error: 'VAPID-ключи не созданы.' }, 400);
+        }
+        const { data: userSubs, error: subErr } = await admin
+          .from('push_subscriptions')
+          .select('id, endpoint, p256dh, auth')
+          .eq('user_id', userId);
+        if (subErr) throw new Error(`Не удалось прочитать подписки: ${subErr.message}`);
+        if (!userSubs || userSubs.length === 0) {
+          return json({ error: 'Сначала включи напоминания на этом устройстве.' }, 400);
+        }
+        const subject = Deno.env.get('VAPID_SUBJECT') || 'https://agv-health.vercel.app';
+        const payload = JSON.stringify({
+          title: 'AGV HEALTH',
+          body: 'Тестовое напоминание — уведомления работают!',
+          tag: 'agv-test',
+          url: '/',
+        });
+        let sent = 0;
+        for (const sub of userSubs as Array<Omit<PushSubscriptionRow, 'user_id'>>) {
+          try {
+            await webpush.sendNotification(
+              { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+              payload,
+              {
+                TTL: 300,
+                vapidDetails: {
+                  subject,
+                  publicKey: cfg.vapid_public_key,
+                  privateKey: cfg.vapid_private_key,
+                },
+              },
+            );
+            sent += 1;
+          } catch (err) {
+            const statusCode = (err as { statusCode?: number })?.statusCode;
+            if (statusCode === 404 || statusCode === 410) {
+              await admin.from('push_subscriptions').delete().eq('id', sub.id);
+            } else {
+              console.error('push test send error:', statusCode ?? 'нет кода', err);
+            }
+          }
+        }
+        if (sent === 0) {
+          return json({ error: 'Не удалось доставить тестовое уведомление. Выключи и включи напоминания заново.' }, 502);
+        }
+        return json({ ok: true, sent });
       }
 
       if (action === 'subscribe') {

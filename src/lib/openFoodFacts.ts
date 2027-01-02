@@ -29,7 +29,16 @@ export async function lookupBarcodeOFF(rawBarcode: string): Promise<OffProduct |
   if (!barcode) return null;
 
   const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json?fields=product_name,product_name_ru,brands,nutriments`;
-  const res = await fetch(url);
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 15_000);
+  let res: Response;
+  try {
+    res = await fetch(url, { signal: controller.signal });
+  } catch {
+    throw new Error('База Open Food Facts не отвечает. Проверь интернет и попробуй ещё раз.');
+  } finally {
+    window.clearTimeout(timer);
+  }
   if (!res.ok) {
     throw new Error('Не удалось связаться с базой Open Food Facts.');
   }

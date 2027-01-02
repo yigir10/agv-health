@@ -88,6 +88,14 @@ export function getQueuedWorkouts(userId?: string): QueuedWorkout[] {
   return userId ? queue.filter((w) => w.user_id === userId) : queue;
 }
 
+export function removeQueuedWorkout(userId: string, workoutId: string): void {
+  const queue = readJson<QueuedWorkout[]>(WORKOUT_QUEUE_KEY, []);
+  writeJson(
+    WORKOUT_QUEUE_KEY,
+    queue.filter((w) => !(w.user_id === userId && w.id === workoutId)),
+  );
+}
+
 export function enqueueWeight(entry: QueuedWeight): void {
   const queue = readJson<QueuedWeight[]>(WEIGHT_QUEUE_KEY, []);
   const filtered = queue.filter(
@@ -199,9 +207,38 @@ export function getQueueCount(userId?: string): number {
   return own(wq) + own(weightq) + own(foodq);
 }
 
-let activeFlush: Promise<{ synced: number; remaining: number }> | null = null;
+function isPermanentDbError(error: { code?: string; status?: number } | null | undefined): boolean {
+  const code = error?.code ?? '';
+  if (!code) return false;
+  // 22xxx (неверные данные), 23xxx (ограничения/дубли/внешний ключ), 42xxx (синтаксис/права/колонки)
+  if (/^(22|23|42)/.test(code)) return true;
+  // PostgREST PGRST2xx/PGRST3xx (не считая временных 5xx)
+  if (code === 'PGRST204' || code === 'PGRST205') return true;
+  return false;
+}
 
-export function flushOfflineQueue(userId: string): Promise<{ synced: number; remaining: number }> {
+function sameFoodSnapshot(a: QueuedFood, b: QueuedFood): boolean {
+  return (
+    a.log_date === b.log_date &&
+    a.meal_type === b.meal_type &&
+    a.grams === b.grams &&
+    a.kcal === b.kcal &&
+    a.protein === b.protein &&
+    a.fat === b.fat &&
+    a.carbs === b.carbs &&
+    a.name === b.name
+  );
+}
+
+export interface FlushResult {
+  synced: number;
+  dropped: number;
+  remaining: number;
+}
+
+let activeFlush: Promise<FlushResult> | null = null;
+
+export function flushOfflineQueue(userId: string): Promise<FlushResult> {
   if (activeFlush) return activeFlush;
   activeFlush = doFlushOfflineQueue(userId).finally(() => {
     activeFlush = null;
@@ -209,23 +246,21 @@ export function flushOfflineQueue(userId: string): Promise<{ synced: number; rem
   return activeFlush;
 }
 
-async function doFlushOfflineQueue(
-  userId: string,
-): Promise<{ synced: number; remaining: number }> {
+async function doFlushOfflineQueue(userId: string): Promise<FlushResult> {
   if (!navigator.onLine) {
-    return { synced: 0, remaining: getQueueCount(userId) };
+    return { synced: 0, dropped: 0, remaining: getQueueCount(userId) };
   }
 
   let synced = 0;
+  let dropped = 0;
 
-  const workouts = readJson<QueuedWorkout[]>(WORKOUT_QUEUE_KEY, []);
-  const remainingWorkouts: QueuedWorkout[] = [];
+  // 1. Тренировки: отправляем снимок, затем аккуратно вырезаем только отправленные/отброшенные id
+  const workoutsSnapshot = readJson<QueuedWorkout[]>(WORKOUT_QUEUE_KEY, []).filter(
+    (w) => w.user_id === userId,
+  );
+  const doneWorkoutIds = new Set<string>();
 
-  for (const w of workouts) {
-    if (w.user_id !== userId) {
-      remainingWorkouts.push(w);
-      continue;
-    }
+  for (const w of workoutsSnapshot) {
     const { error: wErr } = await supabase.from('workouts').upsert(
       {
         id: w.id,
@@ -238,7 +273,11 @@ async function doFlushOfflineQueue(
       { onConflict: 'id' },
     );
     if (wErr) {
-      remainingWorkouts.push(w);
+      if (isPermanentDbError(wErr)) {
+        console.error('flushOfflineQueue: permanent workout error, dropping:', w.id, wErr);
+        doneWorkoutIds.add(w.id);
+        dropped += 1;
+      }
       continue;
     }
 
@@ -247,60 +286,93 @@ async function doFlushOfflineQueue(
         onConflict: 'id',
       });
       if (sErr) {
-        remainingWorkouts.push(w);
+        if (isPermanentDbError(sErr)) {
+          console.error('flushOfflineQueue: permanent workout_sets error, dropping:', w.id, sErr);
+          doneWorkoutIds.add(w.id);
+          dropped += 1;
+        }
         continue;
       }
     }
+    doneWorkoutIds.add(w.id);
     synced += 1;
   }
-  writeJson(WORKOUT_QUEUE_KEY, remainingWorkouts);
+  if (doneWorkoutIds.size > 0) {
+    const latestWorkouts = readJson<QueuedWorkout[]>(WORKOUT_QUEUE_KEY, []);
+    writeJson(
+      WORKOUT_QUEUE_KEY,
+      latestWorkouts.filter((w) => !(w.user_id === userId && doneWorkoutIds.has(w.id))),
+    );
+  }
 
-  const weights = readJson<QueuedWeight[]>(WEIGHT_QUEUE_KEY, []);
-  const remainingWeights: QueuedWeight[] = [];
+  // 2. Вес: удаляем только записи, значение которых не изменилось во время отправки
+  const weightsSnapshot = readJson<QueuedWeight[]>(WEIGHT_QUEUE_KEY, []).filter(
+    (w) => w.user_id === userId,
+  );
+  const doneWeightMap = new Map<string, number>();
 
-  for (const entry of weights) {
-    if (entry.user_id !== userId) {
-      remainingWeights.push(entry);
-      continue;
-    }
+  for (const entry of weightsSnapshot) {
     const { error } = await supabase
       .from('weight_logs')
       .upsert(entry, { onConflict: 'user_id,log_date' });
     if (error) {
-      remainingWeights.push(entry);
+      if (isPermanentDbError(error)) {
+        console.error('flushOfflineQueue: permanent weight error, dropping:', entry, error);
+        doneWeightMap.set(entry.log_date, entry.weight_kg);
+        dropped += 1;
+      }
     } else {
+      doneWeightMap.set(entry.log_date, entry.weight_kg);
       synced += 1;
     }
   }
-  writeJson(WEIGHT_QUEUE_KEY, remainingWeights);
+  if (doneWeightMap.size > 0) {
+    const latestWeights = readJson<QueuedWeight[]>(WEIGHT_QUEUE_KEY, []);
+    writeJson(
+      WEIGHT_QUEUE_KEY,
+      latestWeights.filter(
+        (w) => !(w.user_id === userId && doneWeightMap.get(w.log_date) === w.weight_kg),
+      ),
+    );
+  }
 
-  const foods = readJson<QueuedFood[]>(FOOD_QUEUE_KEY, []);
-  const remainingFoods: QueuedFood[] = [];
+  // 3. Еда: удаляем только записи, которые не редактировались во время отправки
+  const foodsSnapshot = readJson<QueuedFood[]>(FOOD_QUEUE_KEY, []).filter(
+    (f) => f.user_id === userId,
+  );
+  const doneFoodMap = new Map<string, QueuedFood>();
 
-  for (const entry of foods) {
-    if (entry.user_id !== userId) {
-      remainingFoods.push(entry);
-      continue;
-    }
+  for (const entry of foodsSnapshot) {
     const { error } = await supabase
       .from('food_logs')
       .upsert(entry, { onConflict: 'id' });
     if (error) {
-      remainingFoods.push(entry);
+      if (isPermanentDbError(error)) {
+        console.error('flushOfflineQueue: permanent food error, dropping:', entry.id, error);
+        doneFoodMap.set(entry.id, entry);
+        dropped += 1;
+      }
     } else {
+      doneFoodMap.set(entry.id, entry);
       synced += 1;
     }
   }
-  writeJson(FOOD_QUEUE_KEY, remainingFoods);
-
-  const remainingForUser = (list: Array<{ user_id: string }>) =>
-    list.filter((x) => x.user_id === userId).length;
+  if (doneFoodMap.size > 0) {
+    const latestFoods = readJson<QueuedFood[]>(FOOD_QUEUE_KEY, []);
+    writeJson(
+      FOOD_QUEUE_KEY,
+      latestFoods.filter((f) => {
+        if (f.user_id !== userId) return true;
+        const sent = doneFoodMap.get(f.id);
+        if (!sent) return true;
+        return !sameFoodSnapshot(f, sent);
+      }),
+    );
+  }
 
   return {
     synced,
-    remaining:
-      remainingForUser(remainingWorkouts) +
-      remainingForUser(remainingWeights) +
-      remainingForUser(remainingFoods),
+    dropped,
+    remaining: getQueueCount(userId),
   };
 }

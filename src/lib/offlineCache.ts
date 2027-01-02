@@ -68,6 +68,7 @@ export async function cachedFetch<T>(
   userId: string,
   name: string,
   run: () => PromiseLike<{ data: T | null; error: unknown }>,
+  options?: { cacheNull?: boolean },
 ): Promise<CachedResult<T>> {
   const fromCache = (): CachedResult<T> => {
     const cached = readCache<T>(userId, name);
@@ -81,6 +82,8 @@ export async function cachedFetch<T>(
     if (error) return fromCache();
     if (data !== null && data !== undefined) {
       saveCache(userId, name, data);
+    } else if (options?.cacheNull) {
+      saveCache(userId, name, null as T);
     }
     return { data: data ?? null, fromCache: false };
   } catch {
